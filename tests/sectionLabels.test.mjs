@@ -80,6 +80,11 @@ test('[static] D7: every section label spreads EYEBROW_TYPE and sets no size, we
     }
   }
   assert.ok(labels >= 35, `the census must actually find the labels (found ${labels})`);
+  // Look order 1.5 (2026-11-28): "Posted By" on the open job is a section label, the one eyebrow;
+  // the bid card headings keep the display title.
+  const jobDetail = read('screens/JobDetailScreen.tsx');
+  assert.match(jobDetail, /<Text accessibilityRole="header" style=\{styles\.posterTitle\}>Posted By<\/Text>/);
+  assert.match(jobDetail, /\n  posterTitle: eyebrowStyle\(colors\),\n/);
 });
 
 test('[static] D7 review: a label in a third-of-the-phone tile shrinks to one line rather than breaking mid-word', () => {
