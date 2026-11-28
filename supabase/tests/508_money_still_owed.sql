@@ -10,15 +10,22 @@
 --      hides the full refund; the other order gives the same.
 --   W  P2-11: a no-show claim withdrawn after a refund made by hand asks the whole refund.
 --   N  P2-07: a new card dispute sends the owner one notice.
---   Z  the new helper is no client's door.
--- Everything reads through existing functions, so the file runs, and fails assertion by assertion, on
--- the schema before S4 too. Everything rolls back.
+--   G  the Gemini review of S4 (S4b): claim n is Gn; each fails on the code before its repair, but for
+--      those named a control.
+--   X  Gemini claim 14: S4's own counting; each is red when its piece of 20261128030000 is taken out
+--      (payment_refund_owed's lost term and third branch, the refund line's and refund_unconfirmed's
+--      lost term, a dispute with no amount). The amount_differs and card dispute arms' copies of the
+--      refund line's test have no reachable state that tells them apart, so no test reads them.
+--   Z  the new helper is no client's door, and service_role reads the owner's list through it.
+-- D to N read through existing functions, so they fail assertion by assertion on the schema before S4
+-- too (G, X and Z need S4's helper); D2, D3, V2, H4 and W3 are controls that pass there as well.
+-- Everything rolls back.
 \set tests_included 1
 \ir _helpers.sql
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(40);
+select plan(45);
 
 select tests.create_user('s4.customer@brazos.test', 'Sia Customer') as c1 \gset
 select tests.create_user('s4.worker@brazos.test',   'Sol Worker')   as w1 \gset
@@ -489,6 +496,54 @@ select is((select count(*) from public.notification_outbox o
   1::bigint, 'G12: the new card dispute is told first, in its own notice (was: counted into "N more items on your list need you.")');
 
 -- ---------------------------------------------------------------------------
+-- X. Gemini claim 14: S4's own counting, each test red when its piece of 20261128030000 is taken out.
+-- ---------------------------------------------------------------------------
+-- X1: a cancelled payment charged late, then a card dispute lost for all of it: the bank gave it back.
+select tests.s4_hire('S4-X1 late charge, all lost', :'c1', :'w1') as jx1 \gset
+select tests.s4_voided(:'jx1', :'c1', :'w1', 'pi_s4_x1') as px1 \gset
+select tests.s4_succeeded('evt_s4_x1a', :'px1');
+select charge_amount_cents as cx1 from public.payments where id = :'px1' \gset
+select tests.s4_dispute('evt_s4_x1b', 'charge.dispute.created', :'px1', 'dp_s4_x1', 'needs_response', :cx1);
+select tests.s4_dispute('evt_s4_x1c', 'charge.dispute.closed', :'px1', 'dp_s4_x1', 'lost', :cx1);
+select is((select public.payment_refund_owed(p)::text from public.payments p where p.id = :'px1') || ' | ' || tests.s4_lines(:'px1')
+          || ' | ' || tests.s4_blocks(:'c1', :'jx1') || ' | ' || tests.s4_blocks(:'w1', :'jx1'),
+  'false | <none> | <none> | <none>',
+  'X1: not owed, no line, nobody blocked (payment_refund_owed and the refund line count the lost dispute)');
+-- X2: the same, with the refund recorded as sent before the loss.
+select tests.s4_hire('S4-X2 late charge, refund sent, all lost', :'c1', :'w1') as jx2 \gset
+select tests.s4_voided(:'jx2', :'c1', :'w1', 'pi_s4_x2') as px2 \gset
+select tests.s4_succeeded('evt_s4_x2a', :'px2');
+select charge_amount_cents as cx2 from public.payments where id = :'px2' \gset
+select public.record_settlement_sent(:'px2', 'refund', 're_s4_x2', :cx2);
+select tests.s4_dispute('evt_s4_x2b', 'charge.dispute.created', :'px2', 'dp_s4_x2', 'needs_response', :cx2);
+select tests.s4_dispute('evt_s4_x2c', 'charge.dispute.closed', :'px2', 'dp_s4_x2', 'lost', :cx2);
+select is((select public.payment_refund_owed(p)::text from public.payments p where p.id = :'px2') || ' | ' || tests.s4_lines(:'px2'),
+  'false | <none>',
+  'X2: a refund recorded as sent, then all of it lost: not owed, no refund_unconfirmed line (both count the lost dispute)');
+-- X3: a row the code before 20261128030000 marked refunded after a dispute lost for 1,000 of a refund asked.
+select tests.s4_hire('S4-X3 old row', :'c1', :'w1') as jx3 \gset
+select tests.test_fund_job(:'jx3') as px3 \gset
+select charge_amount_cents as cx3 from public.payments where id = :'px3' \gset
+select tests.authenticate_as(:'w1');
+select public.cancel_job(:'jx3', 'worker_cancelled');
+select tests.clear_auth();
+select tests.s4_dispute('evt_s4_x3a', 'charge.dispute.created', :'px3', 'dp_s4_x3', 'needs_response', 1000);
+select tests.s4_dispute('evt_s4_x3b', 'charge.dispute.closed', :'px3', 'dp_s4_x3', 'lost', 1000);
+update public.payments set status = 'refunded' where id = :'px3';   -- SURGERY: as the code before S4 wrote it
+select is((select public.payment_refund_owed(p)::text from public.payments p where p.id = :'px3') || ' | ' || tests.s4_lines(:'px3')
+          || ' | ' || tests.s4_blocks(:'c1', :'jx3'),
+  'true | refund_after_dispute_lost/' || (:cx3 - 1000)::text || ' | payment_outgoing|Payment you sent|Your refund for this payment has not reached your card yet.',
+  'X3: such a row is owed while its line lists the rest, and the customer waits (payment_refund_owed''s third branch)');
+-- X4: a card dispute with no amount counts as the whole charge.
+select tests.s4_hire('S4-X4 no amount', :'c1', :'w1') as jx4 \gset
+select tests.s4_paid(:'jx4', :'w1') as px4 \gset
+select tests.s4_dispute('evt_s4_x4a', 'charge.dispute.created', :'px4', 'dp_s4_x4', 'needs_response', null);
+select tests.s4_dispute('evt_s4_x4b', 'charge.dispute.closed', :'px4', 'dp_s4_x4', 'lost', null);
+select is(tests.s4_disp(:'px4'), 'refunded/' || (select charge_amount_cents from public.payments where id = :'px4') || '/'
+          || (select charge_amount_cents from public.payments where id = :'px4') || '/1/true',
+  'X4: lost with no amount: the whole charge came back, the payment is refunded (payment_lost_dispute_cents)');
+
+-- ---------------------------------------------------------------------------
 -- Z. The helper.
 -- ---------------------------------------------------------------------------
 select is(coalesce((select p.prosecdef::text || '/' || p.provolatile::text
@@ -497,6 +552,10 @@ select is(coalesce((select p.prosecdef::text || '/' || p.provolatile::text
                       || '/' || has_function_privilege('service_role', p.oid, 'execute')::text
                       from pg_proc p where p.oid = to_regprocedure('public.payment_lost_dispute_cents(public.payments)')), '<missing>'),
   'false/s/false/false/true', 'Z1: payment_lost_dispute_cents: not security definer, stable, no client grant; service_role may run it (payment_attention, which it reads, calls it)');
+set local role service_role;
+select lives_ok($$ select count(*) from public.payment_attention $$,
+  'Z2: service_role (the owner''s tools, the timers) reads payment_attention, which calls payment_lost_dispute_cents');
+reset role;
 
 select * from finish();
 rollback;
