@@ -28,6 +28,7 @@ import {
   type RecoveryTokens,
 } from './lib/passwordResetLink';
 import { alertAsync, confirmAsync } from './lib/dialog';
+import { deletionInProgress } from './lib/accountDeletion';
 import { ResetPasswordScreen } from './screens/ResetPasswordScreen';
 import { flushPendingNavigation, navigationRef } from './lib/navigationRef';
 import { ThemeProvider } from './lib/ThemeContext';
@@ -155,6 +156,8 @@ function RootNavigator() {
         });
         if (!ok || !active) return;
       }
+      // A3: never while this phone deletes its account (lib/accountDeletion.ts deletionInProgress).
+      if (deletionInProgress.current) return;
       const { error } = await beginRecovery(recovery);
       if (error) {
         console.error('[link] password recovery failed', error.message);

@@ -10,7 +10,7 @@ import { goBackOrHome, navigateAcrossTabs } from '../lib/navigationRef';
 import { fetchJobById } from '../lib/jobs';
 import { useAuth } from '../hooks/useAuth';
 import { signOutLocally, SIGN_OUT_UNFINISHED_MESSAGE } from '../lib/signOut';
-import { deleteMyAccount, fetchAccountDeletionBlockers } from '../lib/accountDeletion';
+import { deleteMyAccount, deletionInProgress, fetchAccountDeletionBlockers } from '../lib/accountDeletion';
 import { paymentsMode } from '../lib/adapters/payments';
 import { cardSweepMessage, removeEverySavedCard } from '../lib/paymentMethods';
 import { CONTACT_SUPPORT_LINE, formatBlockerList, type BlockerRow } from '../lib/accountDeletionBlockers';
@@ -130,12 +130,14 @@ export function DeleteAccountScreen({ gate }: { gate?: boolean }) {
     // runs again from the gate, with no second confirm.
     if (deletingRef.current) return;
     deletingRef.current = true;
+    deletionInProgress.current = true;
     try {
       while (await deleteOnce()) {
         // Try Again.
       }
     } finally {
       deletingRef.current = false;
+      deletionInProgress.current = false;
     }
   }
 
