@@ -13,6 +13,8 @@
 --   §7 a direct offer takes the worker's account lock as well, before it reads the worker.
 --   §8 a ban voids the unpaid tips waiting for the suspended worker.
 --   §9 the payout account is saved under the account lock, never for a suspended or deleted account.
+--   §10 ban_user: a suspended customer's unpaid tip is voided too; an admin cannot suspend the other
+--      party of his own job while its money is not settled; a suspension that names no account is refused.
 --   §5 (last) a guarded reader still answers in a read-only transaction (the shared lock is no write).
 --
 -- One session proves the locks are TAKEN, in which ORDER, and that each read is made again after them
@@ -23,14 +25,14 @@
 -- Bart (suspended, then deleted), Bea (suspended), Dee (deleted), Ola (active, for §5); Cia and Wyn
 -- (a customer and a worker, §6); Cyd and Wren (§7);
 -- Cole (a customer), Tess (a worker he tipped, then suspended) and Tad (another worker, §8);
--- Sam, Sib (suspended) and Sly (deleted), whose payout accounts the service role saves (§9). Everything
--- rolls back.
+-- Sam, Sib (suspended) and Sly (deleted), whose payout accounts the service role saves (§9); Cas and
+-- Tim (a tip, §10a), Cal and Cob (customers of Ada's own done jobs, §10b-e). Everything rolls back.
 \set tests_included 1
 \ir _helpers.sql
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(23);
+select plan(28);
 
 -- The account lock rows this backend holds for one account: the modes, in order (471's reader).
 create function pg_temp.account_locks(p_id uuid) returns text language sql as $$
@@ -74,6 +76,10 @@ select tests.create_user('s3.tad@brazos.test',  'Tad Active')  as tad  \gset
 select tests.create_user('s3.sam@brazos.test',  'Sam Saver')   as sam  \gset
 select tests.create_user('s3.sib@brazos.test',  'Sib Banned')  as sib  \gset
 select tests.create_user('s3.sly@brazos.test',  'Sly Gone')    as sly  \gset
+select tests.create_user('s3.cas@brazos.test',  'Cas Client')  as cas  \gset
+select tests.create_user('s3.tim@brazos.test',  'Tim Worker')  as tim  \gset
+select tests.create_user('s3.cal@brazos.test',  'Cal Client')  as cal  \gset
+select tests.create_user('s3.cob@brazos.test',  'Cob Client')  as cob  \gset
 update public.profiles set is_admin = true where id = :'ada';
 
 -- ---------------------------------------------------------------------------
@@ -328,6 +334,65 @@ select is(
   (select count(*) from public.payment_accounts where user_id in (:'sib', :'sly')),
   0::bigint,
   '9e: the refusals wrote nothing'
+);
+
+-- ---------------------------------------------------------------------------
+-- 10. ban_user, three more refusals and one more void. FIXTURE SURGERY, DECLARED: the done jobs,
+--     their payments, the tip and the report are raw rows by the runner (320, 471 and 509 prove
+--     those writers).
+--   a. A suspended CUSTOMER's unpaid tip is voided too, so his open tip sheet cannot pay after it.
+--   b. An admin cannot suspend the other party of his own job while its money is not settled.
+--   c. No account named: nothing happens, the report stays open.
+-- ---------------------------------------------------------------------------
+insert into public.jobs (client_id, title, assigned_worker_id, status, completed_at)
+values (:'cas', 'S3 tip by cas', :'tim', 'completed', now() - interval '1 day') returning id as tj5 \gset
+insert into public.payments (job_id, payer_id, payee_id, amount_cents, platform_fee_cents, customer_fee_cents, provider, provider_ref, status,
+                             release_requested_at, transfer_cents, release_reason, released_at)
+values (:'tj5', :'cas', :'tim', 4800, 480, 300, 'stripe', 'pi_s3_job_cas', 'released',
+        now() - interval '2 hours', 4320, 'approved', now() - interval '1 hour');
+insert into public.payments (job_id, payer_id, payee_id, kind, amount_cents, platform_fee_cents, customer_fee_cents,
+                             provider, provider_ref, status, funding_due_at)
+values (:'tj5', :'cas', :'tim', 'tip', 500, 0, 0, 'stripe', 'pi_s3_tip5', 'unfunded', now() + interval '24 hours');
+select tests.authenticate_as(:'ada');
+select public.ban_user(:'cas');
+select tests.clear_auth();
+select is(
+  (select p.status::text || ' / ' || coalesce(p.last_error, '-') || ' / cancel queue '
+          || (p.id in (select q.id from public.intents_to_cancel q))::text
+     from public.payments p where p.job_id = :'tj5' and p.kind = 'tip'),
+  'voided / customer suspended before the tip was paid / cancel queue true',
+  '10a: a suspended customer''s unpaid tip is voided and offered for cancel'
+);
+
+-- Ada is the hired worker of Cal's done job (held money) and of Cob's (released money).
+insert into public.jobs (client_id, title, assigned_worker_id, status, completed_at)
+values (:'cal', 'S3 ada works for cal', :'ada', 'completed', now() - interval '1 day') returning id as ja1 \gset
+insert into public.jobs (client_id, title, assigned_worker_id, status, completed_at)
+values (:'cob', 'S3 ada works for cob', :'ada', 'completed', now() - interval '1 day') returning id as ja2 \gset
+insert into public.payments (job_id, payer_id, payee_id, amount_cents, platform_fee_cents, customer_fee_cents, provider, provider_ref, status, held_at)
+values (:'ja1', :'cal', :'ada', 8000, 800, 600, 'stripe', 'pi_s3_ada1', 'held', now() - interval '1 day');
+insert into public.payments (job_id, payer_id, payee_id, amount_cents, platform_fee_cents, customer_fee_cents, provider, provider_ref, status,
+                             release_requested_at, transfer_cents, release_reason, released_at, transfer_ref)
+values (:'ja2', :'cob', :'ada', 8000, 800, 600, 'stripe', 'pi_s3_ada2', 'released',
+        now() - interval '2 hours', 7200, 'approved', now() - interval '1 hour', 'tr_s3_ada2');
+insert into public.reports (reporter_id, reported_id, reason, description)
+values (:'ada', :'cob', 'other', 'S3 probe report') returning id as rep \gset
+select tests.authenticate_as(:'ada');
+select throws_ok(format($$ select public.ban_user(%L) $$, :'cal'),
+  'P0001', 'You have a job with this person whose money is not settled yet, so you cannot suspend them. Ask your developer.',
+  '10b: an admin cannot suspend the customer of his own done job while its payment is held');
+select lives_ok(format($$ select public.ban_user(%L) $$, :'cob'),
+  '10c: control: the same with the job''s money released, the suspension goes through');
+select throws_ok(format($$ select public.ban_user(null, %L) $$, :'rep'),
+  'P0001', 'Choose an account to suspend.',
+  '10d: a suspension that names no account is refused');
+select tests.clear_auth();
+select is(
+  (select string_agg(p.full_name || '=' || p.banned::text, ', ' order by p.full_name)
+     from public.profiles p where p.id in (:'cal', :'cob'))
+  || ' / report ' || (select r.status from public.reports r where r.id = :'rep'),
+  'Cal Client=false, Cob Client=true / report open',
+  '10e: the refused suspension changed nothing, and the report that named no account stays open'
 );
 
 -- ---------------------------------------------------------------------------

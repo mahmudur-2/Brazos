@@ -47,10 +47,14 @@
 --    the worker afresh, or the ban settles the offer. A bid needs no new lock: it reads the job for
 --    share, which the ban of its customer locks for update.
 -- 5. ban_user(uuid,uuid), restated from 20261128040000_admin_decision_exact.sql (20261128050000 does not
---    restate it): after the job locks and the unfinished-job refusal, the target's unpaid tips as a
---    worker are voided, so a tip sheet opened before the ban cannot pay a suspended worker: a row with
---    an intent goes to intents_to_cancel, and a charge that lands anyway is refunded in full
---    (funded_after_void, 20261128030000). A tip already held keeps its way (a ban never claws back).
+--    restate it): a call that names no account is refused ('Choose an account to suspend.'); after the
+--    job locks and the unfinished-job refusal, an admin may not suspend a person with whom a job of his
+--    still has money that is not settled (payment_unsettled_for) or an open issue report ('You have a
+--    job with this person whose money is not settled yet, so you cannot suspend them. Ask your
+--    developer.'); then the target's unpaid tips, as the worker or as the customer, are voided, so a tip
+--    sheet opened before the ban cannot be paid: a row with an intent goes to intents_to_cancel, and a
+--    charge that lands anyway is refunded in full (funded_after_void, 20261128030000). A tip already
+--    held keeps its way (a ban never claws back).
 -- 6. set_payment_account(uuid,text), restated from 20260915000000_connect_onboarding.sql (service role,
 --    connect-onboarding): the account lock, shared, then a suspended or deleted account is refused
 --    ('set_payment_account: the account is not active'; the person sees connect-onboarding's own
@@ -508,7 +512,8 @@ grant execute on function public.create_offer(integer,uuid,text,uuid,text,text,t
 
 -- (no comment on public.create_offer(integer,uuid,text,uuid,text,text,text,text,jsonb,jsonb,double precision,double precision,uuid))
 
--- 5. ban_user(): the suspended worker's unpaid tips are voided.
+-- 5. ban_user(): an account named; no suspension of the other party of the admin's own unsettled job;
+--    the suspended account's unpaid tips voided.
 CREATE OR REPLACE FUNCTION public.ban_user(p_target uuid, p_report_id uuid DEFAULT NULL::uuid)
  RETURNS void
  LANGUAGE plpgsql
@@ -525,6 +530,10 @@ begin
   -- A3: only an ACTIVE admin.
   if not public.current_user_is_admin() then
     raise exception 'Only admins may ban users';
+  end if;
+  -- S3 (account_state_lock): a suspension names an account (the report alone suspends nobody).
+  if p_target is null then
+    raise exception 'Choose an account to suspend.';
   end if;
   -- S4-10: never the caller's own account, never an admin account.
   if p_target = auth.uid()
@@ -552,14 +561,31 @@ begin
                      or (j.assigned_worker_id = p_target and j.client_id = auth.uid()))) then
     raise exception 'You have an unfinished job with this person, so you cannot suspend them. Cancel your job with them first.';
   end if;
+  -- S3 (account_state_lock): nor a person with whom a job of the caller still has money that is not
+  -- settled (payment_unsettled_for, the one rule account deletion reads) or an open issue report: the
+  -- suspension would stop the customer's report and the automatic approval (customer_suspended_hold),
+  -- and the admin may not decide his own job. Read under the job locks above.
+  if exists (select 1 from public.jobs j
+              where ((j.client_id = p_target and j.assigned_worker_id = auth.uid())
+                     or (j.assigned_worker_id = p_target and j.client_id = auth.uid()))
+                and (exists (select 1 from public.payments p
+                              where p.job_id = j.id and public.payment_unsettled_for(p, p_target))
+                     or exists (select 1 from public.job_disputes d
+                                 where d.job_id = j.id and d.status = 'open'))) then
+    raise exception 'You have a job with this person whose money is not settled yet, so you cannot suspend them. Ask your developer.';
+  end if;
 
-  -- S3 (account_state_lock): the unpaid tips waiting for this worker are voided, as no new tip may
-  -- reach a suspended worker (begin_tip_payment), so a tip sheet opened before this ban cannot pay
-  -- him: a row with an intent goes to the cancel queue (intents_to_cancel), and a charge that lands
-  -- anyway is refunded in full (funded_after_void). Under the job locks above: jobs, then payments.
+  -- S3 (account_state_lock): the unpaid tips this account would receive or pay are voided, as no new
+  -- tip may reach a suspended worker (begin_tip_payment) and a suspended customer may not act, so a tip
+  -- sheet opened before this ban cannot be paid: a row with an intent goes to the cancel queue
+  -- (intents_to_cancel), and a charge that lands anyway is refunded in full (funded_after_void). Under
+  -- the job locks above (each tip's job is a job of this account): jobs, then payments.
   update public.payments
-     set status = 'voided', last_error = 'worker suspended before the tip was paid', updated_at = now()
-   where kind = 'tip' and payee_id = p_target and status = 'unfunded';
+     set status = 'voided',
+         last_error = case when payee_id = p_target then 'worker suspended before the tip was paid'
+                           else 'customer suspended before the tip was paid' end,
+         updated_at = now()
+   where kind = 'tip' and status = 'unfunded' and (payee_id = p_target or payer_id = p_target);
 
   -- A8-01 (Terms section 12): every unfinished job of the account is cancelled through the one cancel
   -- path's account_suspended mode, the account as actor: the customer's open, hired or started job,
@@ -615,7 +641,7 @@ revoke all on function public.ban_user(uuid,uuid) from public, anon, authenticat
 grant execute on function public.ban_user(uuid,uuid) to authenticated;
 
 comment on function public.ban_user(uuid,uuid) is
-  'Admin only (an ACTIVE admin, current_user_is_admin(); A3); never an admin account, the caller''s own included (S4-10). ban_switch (S4-01): takes the account lock (lock_account, exclusive; A8-02), locks the account''s jobs, then (S5, P2-02) refuses a target the caller has a hired or started job with (''You have an unfinished job with this person, so you cannot suspend them. Cancel your job with them first.''; nothing changes), then (A8-01, Terms section 12) cancels every unfinished one through cancel_job_core() in its account_suspended mode, the account as actor: its open, hired or started jobs as customer and its hired or started jobs as worker are always cancelled, cancelled_at stamped, cancelled_by and cancel_reason null; a checkout never finished is voided as cancel_job() voids it, an undirected held payment is refunded in full (refund_reason account_suspended) except on its started job as customer, where the held row is left undirected for the operator (A11 review 2), and a payment that already has a direction keeps it (a ban never claws money back); the other party gets one jobs notice. Then its other pending offers are settled (settle_offers_of_suspended), then the account is banned (the profiles_ban_record_sign_in_phone trigger records the sign-in phone; B1), the thread on each cancelled job that has another party gets its line, its push tokens are switched off, and the report is actioned. No sign-in ban: auth.users is not touched. S3 (account_state_lock): after the job locks and that refusal, the account''s unpaid tips as a worker (kind tip, status unfunded) are voided (last_error worker suspended before the tip was paid): a row with an intent goes to intents_to_cancel, and a charge that lands anyway is refunded in full (funded_after_void).';
+  'Admin only (an ACTIVE admin, current_user_is_admin(); A3); never an admin account, the caller''s own included (S4-10). ban_switch (S4-01): takes the account lock (lock_account, exclusive; A8-02), locks the account''s jobs, then (S5, P2-02) refuses a target the caller has a hired or started job with (''You have an unfinished job with this person, so you cannot suspend them. Cancel your job with them first.''; nothing changes), then (A8-01, Terms section 12) cancels every unfinished one through cancel_job_core() in its account_suspended mode, the account as actor: its open, hired or started jobs as customer and its hired or started jobs as worker are always cancelled, cancelled_at stamped, cancelled_by and cancel_reason null; a checkout never finished is voided as cancel_job() voids it, an undirected held payment is refunded in full (refund_reason account_suspended) except on its started job as customer, where the held row is left undirected for the operator (A11 review 2), and a payment that already has a direction keeps it (a ban never claws money back); the other party gets one jobs notice. Then its other pending offers are settled (settle_offers_of_suspended), then the account is banned (the profiles_ban_record_sign_in_phone trigger records the sign-in phone; B1), the thread on each cancelled job that has another party gets its line, its push tokens are switched off, and the report is actioned. No sign-in ban: auth.users is not touched. S3 (account_state_lock): a call that names no account is refused (''Choose an account to suspend.''); after the job locks and that refusal, a target with whom a job of the caller still has money not settled (payment_unsettled_for) or an open issue report is refused (''You have a job with this person whose money is not settled yet, so you cannot suspend them. Ask your developer.''; nothing changes); then the account''s unpaid tips, as the worker or as the customer (kind tip, status unfunded), are voided (last_error worker suspended before the tip was paid, or customer suspended before the tip was paid): a row with an intent goes to intents_to_cancel, and a charge that lands anyway is refunded in full (funded_after_void).';
 
 
 -- 6. set_payment_account(): under the account lock, never for a suspended or deleted account.

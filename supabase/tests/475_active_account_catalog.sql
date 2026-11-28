@@ -364,8 +364,9 @@ insert into access_pins values
   ('public.lock_account(uuid,boolean)',                                     'a1c2ed239cd56f2d35bf397241fc1c6f'),
   ('public.settle_offers_of_suspended(uuid)',                               'e15a8efe490ecc4729398b92654f151d'),
   -- S5 (admin_decision_exact) restates ban_user (P2-02), pinned here from that file on; S3
-  -- (account_state_lock) restates it again (the suspended worker's unpaid tips are voided).
-  ('public.ban_user(uuid,uuid)',                                            '156056090f5e38f9ecc78c81f1be20bc'),
+  -- (account_state_lock) restates it again (the suspended account's unpaid tips are voided; no suspension
+  -- of the other party of the admin's own unsettled job; an account must be named).
+  ('public.ban_user(uuid,uuid)',                                            '488ec51319250c82052e20763effda43'),
   ('public.unban_user(uuid)',                                               '385ed3ae350a20cb7d97d321f6d1719b'),
   ('public.my_pending_offers()',                                            'cbef43ad1a9726805d90dc246a53df78'),
   ('public.admin_open_reports_v2()',                                        '6b847d0af3af8406771f3bfafaf2d22b'),
