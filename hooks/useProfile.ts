@@ -74,7 +74,7 @@ export function useProfile() {
       return;
     }
     publish({ error: null });
-    const { data, error: fetchError } = await fetchMyProfile(user.id);
+    const { data, error: fetchError } = await fetchMyProfile();
     // A5: the store belongs to whoever is signed in NOW. A response for an account that was
     // signed out or switched away while this was in flight must not be published as theirs.
     if (snapshot.userId !== user.id) return;
@@ -101,6 +101,8 @@ export function useProfile() {
    * half of the availability bug that a shared read alone would not fix.
    */
   const setProfile = useCallback((next: Profile | null) => {
+    // A3: a row of another account (a save that lands after a sign-out or a switch) is not ours.
+    if (next && next.id !== snapshot.userId) return;
     publish({ profile: next });
   }, []);
 

@@ -12,7 +12,7 @@ const { isNetworkError } = await import(pathToFileURL(join(root, 'lib/errorMessa
 
 test('A5 · a profile response for an account that is no longer signed in is never published', () => {
   const src = read('hooks/useProfile.ts');
-  const afterFetch = src.indexOf('await fetchMyProfile(user.id)');
+  const afterFetch = src.indexOf('await fetchMyProfile()');
   const guard = src.indexOf('if (snapshot.userId !== user.id) return;');
   assert.ok(afterFetch > 0 && guard > afterFetch, 'the id is re-checked after the await');
   assert.ok(guard < src.indexOf('publish({ profile: data'), 'and before anything is published');

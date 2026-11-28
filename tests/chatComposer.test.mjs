@@ -439,7 +439,7 @@ test('[executed] a refresh between opening the sheet and tapping it moves the ac
   // offering the wrong action — and the tap then inverted it. The user read
   // one thing and got its opposite. (Mute, the other copied fact, left in
   // lean D3c.)
-  const { resolveSheetTarget, blockActionFor } = inbox;
+  const { resolveSheetTarget } = inbox;
 
   const row = (over = {}) => ({
     otherId: 'u1',
@@ -453,7 +453,6 @@ test('[executed] a refresh between opening the sheet and tapping it moves the ac
   let rows = [row(), row({ otherId: 'u2', rawName: 'Alex', blocking: true })];
   const opened = resolveSheetTarget(rows, 'u1');
   assert.equal(opened.blocking, false);
-  assert.equal(blockActionFor(opened), 'block');
 
   // REFRESH. Another device blocks Sam while the sheet is up. This is the
   // whole point: `rows` is a NEW array, exactly as a realtime refresh
@@ -463,8 +462,7 @@ test('[executed] a refresh between opening the sheet and tapping it moves the ac
   // TAP. The action follows the LIVE row, not the one that was on screen when
   // the sheet opened.
   const tapped = resolveSheetTarget(rows, 'u1');
-  assert.equal(tapped.blocking, true);
-  assert.equal(blockActionFor(tapped), 'unblock', 'the tap must not invert the intent');
+  assert.equal(tapped.blocking, true, 'the tap must not invert the intent');
   // Identity is stable across the refresh — it is only the mutable facts that
   // moved.
   assert.equal(tapped.userId, 'u1');
@@ -542,7 +540,7 @@ test('[executed] one slot, so opening either menu closes the other', () => {
   // had their own boolean, and a device walk photographed both panels open at
   // once. Two booleans have four states and one of them is illegal; one value
   // naming the open menu has three states and all of them are legal.
-  const { nextMenu, isMenuOpen } = menus;
+  const { nextMenu } = menus;
 
   // Opening from rest.
   assert.equal(nextMenu(null, 'header'), 'header');
@@ -571,7 +569,7 @@ test('[executed] one slot, so opening either menu closes the other', () => {
         result === null || result === 'header' || result === 'composer',
         `nextMenu(${current}, ${requested}) left the slot holding ${result}`,
       );
-      const openCount = ['header', 'composer'].filter((m) => isMenuOpen(result, m)).length;
+      const openCount = ['header', 'composer'].filter((m) => result === m).length;
       assert.ok(openCount <= 1, `nextMenu(${current}, ${requested}) reports ${openCount} menus open`);
     }
   }
@@ -754,7 +752,8 @@ test('[static] one action model, one entry mechanic, and no empty second sheet',
   assert.match(personMenus, /key: 'block', label: 'Block',/);
   // Both rows go through the screen's own toggle, which confirms before a block.
   assert.match(screen, /onBlock: \(\) => toggleBlock\(menuTarget\),\s*onUnblock: \(\) => toggleBlock\(menuTarget\),/);
-  assert.match(screen, /async function toggleBlock\(target: SheetTarget\) \{[\s\S]*?const ok = await confirmAsync\(\{[\s\S]*?destructive: true,[\s\S]*?await blockUser\(user\.id, target\.userId\);/);
+  // A6: the confirm and the block are the one shared action (lib/blockActions.ts).
+  assert.match(screen, /async function toggleBlock\(target: SheetTarget\) \{[\s\S]*?if \(await blockPerson\(user\.id, target\.userId, target\.name\)\) await refresh\(\);/);
 
   // Lean D3c: the inbox states are gone — no mute, timed block, mark unread,
   // archive, hide, clear or delete, no Face ID gate and no swipe.

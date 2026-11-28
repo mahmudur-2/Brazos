@@ -18,6 +18,7 @@ import { DEFAULT_COUNTRY, type Country } from '../lib/countries';
 import type { AuthStackNavigation } from '../lib/navigation';
 import { maskE164, phoneValidationError, toE164 } from '../lib/phoneNumber';
 import { phoneAuth } from '../lib/phoneAuth';
+import { isProduction } from '../config/env';
 
 /**
  * Sign in — phone first.
@@ -142,15 +143,18 @@ export function SignInScreen() {
         loading={loading}
         accessibilityHint="Send a verification code to this phone number"
       />
-      <AuthButton
-        title="Use Email Instead"
-        variant="quiet"
-        themed
-        icon="mail-outline"
-        onPress={() => navigation.navigate('EmailSignIn')}
-        disabled={loading}
-        accessibilityHint="Sign in with your email address and password"
-      />
+      {/* B12: production signs in by phone only (email sign-in is off on its server). */}
+      {!isProduction && (
+        <AuthButton
+          title="Use Email Instead"
+          variant="quiet"
+          themed
+          icon="mail-outline"
+          onPress={() => navigation.navigate('EmailSignIn')}
+          disabled={loading}
+          accessibilityHint="Sign in with your email address and password"
+        />
+      )}
     </View>
   );
 
@@ -205,8 +209,8 @@ export function SignInScreen() {
 }
 
 /** The footer under its lead: the 12 gap and the email route — what goes
- *  under the keyboard when Continue lands on it. */
-const FOOTER_BELOW_LEAD = authSpacing.md + authSizes.button;
+ *  under the keyboard when Continue lands on it. Production has no email route (B12). */
+const FOOTER_BELOW_LEAD = isProduction ? 0 : authSpacing.md + authSizes.button;
 
 const stylesFor = themedStyles((colors: ColorPalette) =>
   StyleSheet.create({

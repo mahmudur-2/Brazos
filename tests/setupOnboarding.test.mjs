@@ -154,7 +154,8 @@ test('an incomplete user gets Setup, a completed one goes straight through', () 
     app.indexOf("setup.state === 'incomplete'") < app.indexOf("legal.state === 'needs_acceptance'"),
     'setup fronts the gate; the bare gate is the leftover case'
   );
-  assert.match(app, /if \(legal\.state === 'needs_acceptance'\) \{\s*\n\s*return <LegalGateScreen/);
+  // P9-12: inside the gate's own stack, whose second screen is the existing delete screen.
+  assert.match(app, /if \(legal\.state === 'needs_acceptance'\) \{\s*\n\s*return \(\s*\n\s*<LegalGateFlow>\s*\n\s*<LegalGateScreen/);
 });
 
 test('a signed-out user is never asked to set anything up', () => {

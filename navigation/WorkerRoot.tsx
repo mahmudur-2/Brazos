@@ -2,12 +2,10 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { MeltTabBar } from '../components/MeltTabBar';
 import type { WorkerHomeStackParamList, WorkerParamList } from '../lib/navigation';
-import { BidSentScreen } from '../screens/BidSentScreen';
 import { ChatScreen } from '../screens/ChatScreen';
 import { JobDetailScreen } from '../screens/JobDetailScreen';
 import { PostJobScreen } from '../screens/PostJobScreen';
 import { ProfileReviewsScreen } from '../screens/ProfileReviewsScreen';
-import { SubmitBidScreen } from '../screens/SubmitBidScreen';
 import { WorkerHomeScreen } from '../screens/WorkerHomeScreen';
 import { WorkerJobScreen } from '../screens/WorkerJobScreen';
 import { NotificationsScreen } from '../screens/NotificationsScreen';
@@ -65,8 +63,6 @@ function WorkerHomeStackNavigator() {
       {/* Phase 5 — registered wherever JobDetail is, so the bid entry can
           never hit the not-handled-by-any-navigator failure Known Issues
           records for PostJob. */}
-      <WorkerHomeStack.Screen name="SubmitBid" component={SubmitBidScreen} />
-      <WorkerHomeStack.Screen name="BidSent" component={BidSentScreen} />
       {/* Phase 7 — pre-hire chat from the own-bid card, same JobDetail rule. */}
       <WorkerHomeStack.Screen name="Chat" component={ChatScreen} />
       {/* 2026-08-10 — WorkerProfile ("Send an offer"), Chat (re-hire) and

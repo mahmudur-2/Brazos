@@ -65,12 +65,12 @@ Production takes test money only (D-20261111-3).
 
 The production database holds migrations since the first PASS (2026-11-13, run 43435759116). So each press from now on is a later press: read part H before step 16.
 
-16. Click Actions, then Production in the left list, then Run workflow. Keep the branch `mainexpo`. On the first press, keep `allow_destructive` empty. On a later press, check it only when you know which files the scan flags and you agree with them (part H). Click Run workflow.
+16. Click Actions, then Production in the left list, then Run workflow. Keep the branch `mainexpo`. Check `allow_destructive` only when you know which files the scan flags and you agree with them (part H). Click Run workflow.
     - You see: "lint + tests" and "build the database locally (no secrets)" run. Then "plan (changes nothing)" shows Waiting.
     - If a job is red: open it. Its last lines say why. Fix that, then press again.
 17. Click Review deployments, select `production`, click Approve and deploy.
 18. When the plan job ends, open the run's Summary. Read the PRODUCTION PLAN table.
-    - You see: the files the button will apply, and the last line "PRODUCTION PLAN: PASS". On the first press, every file is new. Files the scan flags are listed and allowed, because the database is empty. On a later press, the table says how many files it will apply and how many of them the scan flags (FLAGGED). With flagged files and the box empty, the plan stops and nothing is applied (part H).
+    - You see: the files the button will apply, and the last line "PRODUCTION PLAN: PASS". The table says how many files it will apply and how many of them the scan flags (FLAGGED). With flagged files and the box empty, the plan stops and nothing is applied (part H).
     - If you see FAIL: the sentence in that row says what to do. Do the step, then press again.
 19. Then "apply (second approval)" shows Waiting. Approve it only if the plan is what you expect. If not, click Reject. Nothing changed. Approve it within one day of pressing the button, because the local fingerprint the apply job needs is kept for one day; after that, press the button again.
 20. When the apply job ends, read the PRODUCTION table in the Summary.

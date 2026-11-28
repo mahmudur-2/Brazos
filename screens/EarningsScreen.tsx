@@ -17,7 +17,7 @@ import { fetchMyPayoutsStatus } from '../lib/payments/stripe';
 import { fetchMyEarnings, type EarningsSummary } from '../lib/earnings';
 import { workerReceivesCents } from '../lib/earningsMath';
 import { earningsRowMeta } from '../lib/earningsCopy';
-import { isPayoutOnItsWay } from '../lib/paymentRules';
+import { isPayoutOnItsWay, isRefundArranged, isRefundFailed } from '../lib/paymentRules';
 import { isRefundFailureRecorded, releaseAtLabel, releaseDeadlineMs } from '../lib/jobLifecycle';
 import { formatBudget } from '../lib/jobs';
 import type { ProfileStackNavigation } from '../lib/navigation';
@@ -31,6 +31,7 @@ import {
   textScale,
   themedStyles,
   useThemeColors,
+  withAlpha,
   type ColorPalette,
 } from '../lib/theme';
 import { titleCase } from '../lib/titleCase';
@@ -203,6 +204,8 @@ export function EarningsScreen() {
                                       : releaseDeadlineMs({ release_due_at: row.job_release_due_at ?? null }),
                                     waitingOnPayoutSetup: payoutSetupNotice(payouts, [row]) !== null,
                                     payoutOnItsWay: isPayoutOnItsWay(row),
+                                    refundFailed: isRefundFailed(row),
+                                    refundArranged: isRefundArranged(row),
                                   },
                                   nowMs,
                                   { countdown: releaseAtLabel, timeAgo: formatTimeAgo }
@@ -260,7 +263,7 @@ function Bucket({
   return (
     <Card style={styles.bucket}>
       <View style={[styles.bucketGlyph, isDark && styles.bucketGlyphDark]}>
-        <Ionicons name={icon} size={16} color={isDark ? colors.gold : colors.emerald} />
+        <Ionicons name={icon} size={16} color={colors.emerald} />
       </View>
       {/* Fix run D7 review: the one eyebrow measure (12 / 1.5) is wider than a third of the
           phone, so "TRANSFERRED" broke mid-word ("TRANSFERR / ED"). One line, shrunk to fit. */}
@@ -300,7 +303,7 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
   },
   bucketGlyphDark: {
     backgroundColor: 'transparent',
-    borderColor: colors.gold,
+    borderColor: withAlpha(colors.emerald, 0.35),
   },
   // Green eyebrows over serif figures — master 25's own pairing, and the
   // eyebrow law's live-state case (these ARE the money states).

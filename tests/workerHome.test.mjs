@@ -196,7 +196,7 @@ test('the service row mirrors customer Home and lands on WorkerResults seeded', 
 
 test('the toggle is phase53 accepting_work through the existing profile path', () => {
   assert.match(code, /profile\?\.accepting_work \?\? true/);
-  assert.match(code, /updateProfile\(user\.id, \{ accepting_work: next \}\)/);
+  assert.match(code, /updateProfile\(\{ accepting_work: next \}\)/);
   // The status words render the SAME availability fact. 2026-09-26 (the
   // refresh, audit M-13): 4D-6's "Online"/"Offline" and "Visible to
   // customers" promised a consequence the flag never had — accepting_work is
@@ -560,7 +560,7 @@ test('T6: one availability writer — the server-side accepting_work path', () =
   // existing updateProfile() path. The device-local AsyncStorage hook was
   // deleted with the atlas-48 screen in Batch F, so no surface can show a
   // second, disagreeing availability truth.
-  assert.match(code, /updateProfile\(user\.id, \{ accepting_work: next \}\)/);
+  assert.match(code, /updateProfile\(\{ accepting_work: next \}\)/);
 });
 
 // ---------------------------------------------------------------------------
@@ -699,8 +699,6 @@ test('T7: the worker Home stack keeps its routes, in order, minus BrowseJobs', (
     'NotificationSettings',
     'WorkerResults',
     'JobDetail',
-    'SubmitBid',
-    'BidSent',
     'Chat',
     'PostJob',
     'WorkerProfile',

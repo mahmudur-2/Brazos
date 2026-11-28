@@ -11,8 +11,8 @@ import type { AuthError, Session, User } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { fetchCurrentUserBanned, updateProfile } from './profiles';
 import { setSentryUser } from './observability/sentry';
-import { endSession, forgetDevice, SIGN_OUT_UNFINISHED_MESSAGE } from './signOut';
-import { onSuspensionMark, suspendedFor, suspensionChecks, type SuspensionAnswer } from './suspension';
+import { endSession, forgetDevice, signOutLocally, SIGN_OUT_UNFINISHED_MESSAGE } from './signOut';
+import { onInactiveMark, onSuspensionMark, suspendedFor, suspensionChecks, type SuspensionAnswer } from './suspension';
 
 /** B16: how often a foregrounded app re-asks whether this account was banned (B1: always while
  *  it is suspended, so the suspended screen leaves when the suspension ends). */
@@ -111,18 +111,19 @@ export function AuthProvider({ children }: PropsWithChildren) {
   // what the app shows. The read runs beside the legal and setup reads, and App.tsx holds its
   // loader until this account's first answer. A deleted account (the server's hint
   // 'account_inactive') is not a suspension and never a mark, so it never shows the suspended
-  // screen. The app has no handler of its own for that hint: the delete screen signs this phone out
-  // after its own deletion (lib/signOut signOutLocally); a session left on another phone stays
-  // signed in, and each call the server refuses there shows its error, until the person signs out.
+  // screen. The delete screen signs this phone out after its own deletion (lib/signOut
+  // signOutLocally). A3: on any other phone,
+  // the first call the server refuses with that hint signs this phone out the same way, and
+  // forgetDevice then clears what the account left on it.
   useEffect(() => {
     const userId = session?.user?.id;
     if (!userId) return;
     // B7 (R6, R7): the reads, their answer and their timers live in lib/suspension.ts (executed by the
     // tests): a failed read is asked again after 5 s, 15 s, then every 60 s, until one answers; while
-    // suspended, a read every 60 s.
+    // suspended, a read every 60 s; otherwise (A3) a read every BAN_RECHECK_MS while the app runs.
     const checks = suspensionChecks({
       userId,
-      read: () => fetchCurrentUserBanned(userId),
+      read: () => fetchCurrentUserBanned(),
       publish: setSuspension,
       everyMs: BAN_RECHECK_MS,
     });
@@ -136,11 +137,13 @@ export function AuthProvider({ children }: PropsWithChildren) {
     // Between two checks, a call the server refused for a suspended account asks for one now
     // (lib/suspension.ts; the client's fetch in lib/supabase.ts). Only the answer above decides.
     const stopMarks = onSuspensionMark(() => void checks.check());
+    const stopInactive = onInactiveMark(() => void signOutLocally());
 
     return () => {
       checks.stop();
       subscription.remove();
       stopMarks();
+      stopInactive();
       // The next account (or this one, signed in again) starts with no answer.
       setSuspension(null);
     };
@@ -176,7 +179,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         // Belt-and-suspenders: if a session exists (confirmation off), make sure
         // the profile has the name/phone even if the trigger didn't populate it.
         if (!error && data.session && data.user) {
-          await updateProfile(data.user.id, { full_name: fullName, phone });
+          await updateProfile({ full_name: fullName, phone });
         }
         // B7: no session means the project asks for email confirmation, and
         // the screen says where the link went; with a session the app is

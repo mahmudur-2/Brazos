@@ -940,43 +940,6 @@ export async function reportRunningLate(jobId: string, minutes: (typeof LATE_CHO
   return { data: data ? mapJobRow(data) : null, error };
 }
 
-/**
- * Real posting history for a job's poster — the customer-side trust signal a
- * browsing worker sees on the job detail screen. Counts actual rows, never a
- * cached aggregate: `posted` excludes draft rows (a draft is an unsent
- * direct-offer negotiation, not a posting), `completed` is finished work.
- */
-export async function fetchClientJobStats(clientId: string) {
-  const [postedRes, completedRes, cancelledRes] = await Promise.all([
-    supabase
-      .from('jobs')
-      .select('id', { count: 'exact', head: true })
-      .eq('client_id', clientId)
-      .not('status', 'eq', 'draft'),
-    supabase
-      .from('jobs')
-      .select('id', { count: 'exact', head: true })
-      .eq('client_id', clientId)
-      .eq('status', 'completed'),
-    // Phase 10's simple reliability signal: how often this poster's jobs end
-    // cancelled. Counted, never estimated; rendered only when non-zero.
-    supabase
-      .from('jobs')
-      .select('id', { count: 'exact', head: true })
-      .eq('client_id', clientId)
-      .eq('status', 'cancelled'),
-  ]);
-
-  return {
-    data: {
-      posted: postedRes.count ?? 0,
-      completed: completedRes.count ?? 0,
-      cancelled: cancelledRes.count ?? 0,
-    },
-    error: postedRes.error ?? completedRes.error ?? cancelledRes.error,
-  };
-}
-
 /** Human-friendly bid count, e.g. "3 bids" / "1 bid" / "No bids yet". */
 export function formatBidCount(count: number): string {
   if (count === 0) return 'No bids yet';

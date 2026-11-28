@@ -443,6 +443,21 @@ test('F09: every command refuses a project other than production before any requ
   rmSync(dir, { recursive: true, force: true });
 });
 
+test('staging-ref passes only on the staging project, before any request', async () => {
+  const ok = await cmd(world(), ['staging-ref'], { SUPABASE_PROJECT_REF: STAGING_REF });
+  assert.equal(ok.code, 0, ok.log.join('\n'));
+  for (const ref of [PRODUCTION_REF, RETIRED_PRODUCTION_REF, 'abcdefghijklmnopqrst', '']) {
+    const w = world();
+    const r = await cmd(w, ['staging-ref'], { SUPABASE_PROJECT_REF: ref });
+    assert.equal(r.code, 1, ref);
+    assert.equal(
+      r.outputs().reason,
+      'SUPABASE_PROJECT_REF in the staging environment is not the staging project (STAGING_REF in scripts/supabase-ref.mjs). Nothing was changed.'
+    );
+    assert.deepEqual(w.timeline.filter((e) => e.kind === 'request'), [], `${ref} sent a request`);
+  }
+});
+
 test('status: a running project passes; a paused one and a refused token stop in plain words', async () => {
   assert.equal((await cmd(world(), ['status'])).code, 0);
   const paused = await cmd(world({ project: { status: 200, body: { status: 'INACTIVE' } } }), ['status']);
@@ -489,13 +504,14 @@ test('keys: the table shows the key type and the legacy keys, never a value', as
 
 // ---- plan, check and the destructive gate -------------------------------------------------------
 
-test('the destructive gate: an empty database lets flagged files through, an applied one does not', () => {
+test('the destructive gate: a flagged file stops unless allow_destructive is checked, on an empty database too', () => {
   assert.equal(destructiveVerdict({ applied: 0, flagged: [], allowDestructive: false }).ok, true);
-  assert.equal(destructiveVerdict({ applied: 0, flagged: ['x.sql'], allowDestructive: false }).ok, true);
-  const stopped = destructiveVerdict({ applied: 1, flagged: ['x.sql'], allowDestructive: false });
-  assert.equal(stopped.ok, false);
-  assert.match(stopped.note, /Nothing was applied.*allow_destructive/);
-  assert.equal(destructiveVerdict({ applied: 1, flagged: ['x.sql'], allowDestructive: true }).ok, true);
+  for (const applied of [0, 1]) {
+    const stopped = destructiveVerdict({ applied, flagged: ['x.sql'], allowDestructive: false });
+    assert.equal(stopped.ok, false, `applied ${applied}`);
+    assert.match(stopped.note, /Nothing was applied.*allow_destructive/);
+    assert.equal(destructiveVerdict({ applied, flagged: ['x.sql'], allowDestructive: true }).ok, true);
+  }
 });
 
 test('the plan code moves with the commit, the files, the flags and the applied count', () => {
@@ -508,10 +524,15 @@ test('the plan code moves with the commit, the files, the flags and the applied 
   }
 });
 
-test('plan on an empty database lists the flagged file, passes, and hands its code to check', async () => {
+test('plan on an empty database stops on a flagged file; with allow_destructive it passes and hands its code to check', async () => {
   const dir = migrationsFixture();
   const list = listFile(dir, EMPTY);
-  const p = await cmd(world(), ['plan', list], {}, dir);
+  const stopped = await cmd(world(), ['plan', list], {}, dir);
+  assert.equal(stopped.code, 1, stopped.log.join('\n'));
+  assert.match(stopped.outputs().reason, /Nothing was applied.*allow_destructive/);
+  assert.match(stopped.summary(), /\| Decision \| STOP: nothing will be applied \|/);
+  const allow = { ALLOW_DESTRUCTIVE: 'true' };
+  const p = await cmd(world(), ['plan', list], allow, dir);
   assert.equal(p.code, 0, p.log.join('\n'));
   const code = p.outputs().plan_code;
   assert.match(code, /^[0-9a-f]{8}$/);
@@ -519,10 +540,21 @@ test('plan on an empty database lists the flagged file, passes, and hands its co
   assert.match(p.summary(), /empty/);
   assert.ok(p.log.some((l) => /FLAG supabase\/migrations\/20260102000000_drop\.sql/.test(l)));
 
-  assert.equal((await cmd(world(), ['check', list], { PLAN_CODE: code }, dir)).code, 0);
-  const changed = await cmd(world(), ['check', list], { PLAN_CODE: 'deadbeef' }, dir);
+  assert.equal((await cmd(world(), ['check', list], { PLAN_CODE: code }, dir)).code, 1, 'check stops without allow_destructive');
+  assert.equal((await cmd(world(), ['check', list], { PLAN_CODE: code, ...allow }, dir)).code, 0);
+  const changed = await cmd(world(), ['check', list], { PLAN_CODE: 'deadbeef', ...allow }, dir);
   assert.equal(changed.code, 1);
   assert.match(changed.outputs().reason, /changed after the plan you approved.*Nothing was applied/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('plan stops when the migration list leaves out a local file, so the scan never misses one', async () => {
+  const dir = migrationsFixture();
+  const list = listFile(dir, [['20260101000000', '20260101000000']]);
+  const r = await cmd(world(), ['plan', list], { ALLOW_DESTRUCTIVE: 'true' }, dir);
+  assert.equal(r.code, 1, r.log.join('\n'));
+  assert.equal(r.outputs().reason, 'The migration list could not be read; the lines above say why. Nothing was applied.');
+  assert.ok(r.log.some((l) => /FATAL: supabase\/migrations\/20260102000000_drop\.sql is not in the migration table/.test(l)), r.log.join('\n'));
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -1380,7 +1412,7 @@ test('no secret, key, token or password appears in the log, the outputs or the s
   writeFileSync(fp, '{}');
   const w = world({ profiles: new Map([[ADMIN_ID, { id: ADMIN_ID, is_admin: false, banned: false, deleted_at: null }]]) });
 
-  const plan = await cmd(w, ['plan', list], {}, dir);
+  const plan = await cmd(w, ['plan', list], { ALLOW_DESTRUCTIVE: 'true' }, dir);
   const code = plan.outputs().plan_code;
   const happy = [
     ['guards'],
@@ -1403,7 +1435,7 @@ test('no secret, key, token or password appears in the log, the outputs or the s
     ['fingerprint', fp],
   ];
   for (const argv of happy) {
-    const r = await cmd(w, argv, { PLAN_CODE: code, PRODUCTION_ADMIN_USER_ID: ADMIN_ID }, dir);
+    const r = await cmd(w, argv, { PLAN_CODE: code, PRODUCTION_ADMIN_USER_ID: ADMIN_ID, ALLOW_DESTRUCTIVE: 'true' }, dir);
     assert.equal(r.code, 0, `${argv.join(' ')}: ${r.log.join('\n')}`);
     assertNoLeak(argv.join(' '), r);
   }

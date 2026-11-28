@@ -31,7 +31,6 @@ const {
   deriveJobLifecycle,
   deriveMyJobsTab,
   myJobsNextAction,
-  releaseCountdownLabel,
   releaseAtLabel,
   releaseDeadlineMs,
   trackStepIndex,
@@ -211,10 +210,6 @@ test('next-action lines derive from lifecycle facts, and Review never means rati
     'Closed'
   );
 
-  // The countdown, both sides of the hour floor.
-  assert.equal(releaseCountdownLabel(now + 41 * HOUR + 1, now), '41h');
-  assert.equal(releaseCountdownLabel(now + HOUR / 2, now), '<1h');
-
   // Money copy follows the payment state machine: a held payment "releases";
   // nothing is called paid before release.
   for (const perspective of ['customer', 'worker']) {
@@ -324,7 +319,7 @@ test('§9 ordering: the inline review survives only on the legacy no-payment pat
 
 test('ReviewAndTip refuses to render its form while the payment is held', async () => {
   const src = await read('screens/ReviewAndTipScreen.tsx');
-  assert.match(src, /payment && !released/, 'the held gate must exist');
+  assert.match(src, /payment && isHeld\(payment\) && !releaseRequested/, 'the held gate must exist');
   assert.match(src, /ApproveOrDispute/, 'the gate must route back to approval');
 });
 

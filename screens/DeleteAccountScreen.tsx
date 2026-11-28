@@ -10,7 +10,7 @@ import { goBackOrHome, navigateAcrossTabs } from '../lib/navigationRef';
 import { fetchJobById } from '../lib/jobs';
 import { useAuth } from '../hooks/useAuth';
 import { signOutLocally, SIGN_OUT_UNFINISHED_MESSAGE } from '../lib/signOut';
-import { deleteMyAccount, fetchAccountDeletionBlockers } from '../lib/accountDeletion';
+import { deleteMyAccount, deletionInProgress, fetchAccountDeletionBlockers } from '../lib/accountDeletion';
 import { paymentsMode } from '../lib/adapters/payments';
 import { cardSweepMessage, removeEverySavedCard } from '../lib/paymentMethods';
 import { CONTACT_SUPPORT_LINE, formatBlockerList, type BlockerRow } from '../lib/accountDeletionBlockers';
@@ -48,15 +48,15 @@ import { Card } from '../components/Card';
 
 const CONFIRM_WORD = 'DELETE';
 
-export function DeleteAccountScreen() {
+export function DeleteAccountScreen({ gate }: { gate?: boolean }) {
   const { palette: colors } = useThemeColors();
   const styles = stylesFor(colors);
   const navigation = useNavigation<ProfileStackNavigation>();
   const { user, suspended } = useAuth();
   // B1: opened from the suspended screen (App.tsx AccountGate). The same blockers, the same card
   // step and the same delete; no row opens another screen (none is open to a suspended account),
-  // and each row names support instead.
-  const inGate = suspended === true;
+  // and each row names support instead. P9-12: the same when opened from a Terms gate (`gate`).
+  const inGate = suspended === true || gate === true;
   const openingRef = useRef(false);
 
   const [loading, setLoading] = useState(true);
@@ -130,12 +130,14 @@ export function DeleteAccountScreen() {
     // runs again from the gate, with no second confirm.
     if (deletingRef.current) return;
     deletingRef.current = true;
+    deletionInProgress.current = true;
     try {
       while (await deleteOnce()) {
         // Try Again.
       }
     } finally {
       deletingRef.current = false;
+      deletionInProgress.current = false;
     }
   }
 
@@ -260,7 +262,7 @@ export function DeleteAccountScreen() {
           text="Reviews you wrote and reviews you received stay on the marketplace. They are attributed to “Deleted user” — removing them would rewrite other people’s reputation."
         />
         <Line
-          text="Payment records are kept for tax and legal reasons, but they no longer identify you."
+          text="Payment records are kept, shown under “Deleted user”, for dispute and legal needs."
         />
         <Line text="Your payout account stays open until every payment still owed to you has reached it — nothing you earned is lost with the account." />
         <Line text="Messages and jobs stay in the other person’s history, under “Deleted user”." />

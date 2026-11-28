@@ -11,7 +11,7 @@
  * Between two checks a refused call is a MARK: the client's one fetch (lib/supabase.ts) hands every
  * answer back untouched and reads a copy here; a mark only asks AuthContext for its check at once.
  * Only the server's own answer switches the screen. 'account_inactive' (a deleted account) is never
- * a mark.
+ * a suspension mark: it is its own (A3), and AuthContext signs this phone out on it.
  */
 
 /** The server's own sentence, word for word (require_active_caller's message; the edge 401 body). */
@@ -164,7 +164,8 @@ export function suspensionChecks(options: {
     }
     answer = nextSuspension(answer, options.userId, read);
     options.publish(answer);
-    const wait = nextReadIn(failures, answer?.suspended === true);
+    // A3: with no retry or poll due, the app kept in front still asks again after `everyMs`.
+    const wait = nextReadIn(failures, answer?.suspended === true) ?? options.everyMs;
     if (wait !== null) {
       timer = timers.set(() => {
         timer = null;
@@ -200,8 +201,24 @@ export function isSuspensionMark(url: string, status: number, body: unknown): bo
   return false;
 }
 
+/** A3: the server's sentence for a deleted account (require_active_caller; the edge 401 body). */
+export const INACTIVE_SENTENCE = 'This account is no longer active.';
+
+/**
+ * A3: the deleted-account answer, the same two shapes: a database call answered 400 whose hint is
+ * 'account_inactive'; an edge function answered 401 whose error is INACTIVE_SENTENCE.
+ */
+export function isInactiveMark(url: string, status: number, body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false;
+  const fields = body as { hint?: unknown; error?: unknown };
+  if (status === 400 && url.includes('/rest/v1/')) return fields.hint === 'account_inactive';
+  if (status === 401 && url.includes('/functions/v1/')) return fields.error === INACTIVE_SENTENCE;
+  return false;
+}
+
 type Listener = () => void;
 const listeners = new Set<Listener>();
+const inactiveListeners = new Set<Listener>();
 
 /** AuthContext listens while someone is signed in; the return value stops it. */
 export function onSuspensionMark(listener: Listener): () => void {
@@ -211,8 +228,16 @@ export function onSuspensionMark(listener: Listener): () => void {
   };
 }
 
-function notifyMarked(): void {
-  for (const listener of [...listeners]) {
+/** A3: the same, for the deleted-account answer. */
+export function onInactiveMark(listener: Listener): () => void {
+  inactiveListeners.add(listener);
+  return () => {
+    inactiveListeners.delete(listener);
+  };
+}
+
+function notifyMarked(set: Set<Listener>): void {
+  for (const listener of [...set]) {
     try {
       listener();
     } catch {
@@ -240,7 +265,8 @@ function inspect(input: unknown, response: unknown): void {
     void Promise.resolve()
       .then(() => copy.json())
       .then((body) => {
-        if (isSuspensionMark(url, status, body)) notifyMarked();
+        if (isSuspensionMark(url, status, body)) notifyMarked(listeners);
+        else if (isInactiveMark(url, status, body)) notifyMarked(inactiveListeners);
       })
       .catch(() => undefined);
   } catch {

@@ -33,6 +33,8 @@ import {
   declineOfferConfirmTitle,
 } from '../lib/offerCopy';
 import { OfferCard, offerActionInset } from '../components/OfferCard';
+import { EntranceView } from '../components/EntranceView';
+import { entranceSlot, useEntered } from '../hooks/useEntrance';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { HeldPulse, ReleasedTick } from '../components/MoneyMoment';
 import { JobOwnerActions } from '../components/JobOwnerActions';
@@ -145,6 +147,7 @@ import {
   textScale,
   touchSlop,
   wellStyle,
+  withAlpha,
 } from '../lib/theme';
 import { formatTimeAgo } from '../lib/time';
 import { serverNowMs } from '../lib/serverClock';
@@ -608,6 +611,8 @@ export function ClientJobDetailScreen() {
   }, [user]);
 
   const sortedBids = useMemo(() => sortBidsForChip(pendingBids, sort), [pendingBids, sort]);
+  // Look order 1.4: the first bids cascade in, once (hooks/useEntrance.ts useEntered).
+  const bidsEntered = useEntered(sortedBids.length > 0);
 
   // 2026-09-26 (the refresh, audit M-5): the fee is shown BEFORE the accept,
   // from the same quote_job_price() the worker's composer and Checkout use —
@@ -660,7 +665,8 @@ export function ClientJobDetailScreen() {
       case 'completed':
         // A4 wiring (A5, G1b-2): a review already left is not offered again; the same page shows it
         // (and its tip card).
-        return payment && (isReleased(payment) || releaseRequested)
+        // A2 (P8-18): a payment refunded after a report still leaves the review open (create_review allows it).
+        return payment && (isReleased(payment) || releaseRequested || payment.status === 'refunded' || payment.status === 'partially_refunded')
           ? {
               label: reviewedByMe === true ? 'See Your Review' : stripe || !isReleased(payment) ? 'Leave a Review' : 'Review & Tip',
               onPress: () => navigation.navigate('ReviewAndTip', { job }),
@@ -975,8 +981,8 @@ export function ClientJobDetailScreen() {
               <CategoryGlyph
                 name={JOB_CATEGORY_ICONS[job.category] ?? 'ellipsis-horizontal'}
                 size={18}
-                color={isDark ? colors.gold : accent.icon}
-                filled
+                color={isDark ? colors.emerald : accent.icon}
+                filled={!isDark}
                 bare
               />
             </View>
@@ -1035,8 +1041,8 @@ export function ClientJobDetailScreen() {
             <CategoryGlyph
               name={JOB_CATEGORY_ICONS[job.category] ?? 'ellipsis-horizontal'}
               size={15}
-              color={isDark ? colors.gold : colors.emerald}
-              filled
+              color={colors.emerald}
+              filled={!isDark}
               bare
             />
             <Text style={styles.scopeTagText}>
@@ -1055,7 +1061,7 @@ export function ClientJobDetailScreen() {
                   <Ionicons
                     name="time-outline"
                     size={17}
-                    color={isDark ? colors.gold : colors.emerald}
+                    color={colors.emerald}
                   />
                 </View>
                 <Text style={styles.timingText}>{arrivalWindowLabel(job)}</Text>
@@ -1067,7 +1073,7 @@ export function ClientJobDetailScreen() {
                   <Ionicons
                     name="lock-closed-outline"
                     size={17}
-                    color={isDark ? colors.gold : colors.emerald}
+                    color={colors.emerald}
                   />
                 </View>
                 <View style={styles.timingCopy}>
@@ -1187,7 +1193,7 @@ export function ClientJobDetailScreen() {
           ) : error && bids.length === 0 ? (
             <View style={styles.empty}>
               <View style={[styles.emptyIcon, isDark && styles.emptyIconDark]}>
-                <Ionicons name="cloud-offline-outline" size={32} color={isDark ? colors.gold : colors.emerald} />
+                <Ionicons name="cloud-offline-outline" size={32} color={colors.emerald} />
               </View>
               <Text style={styles.emptyTitle}>Couldn’t load bids</Text>
               <Text style={styles.emptyText} selectable>
@@ -1204,7 +1210,7 @@ export function ClientJobDetailScreen() {
           ) : pendingBids.length === 0 ? (
             <View style={styles.empty}>
               <View style={[styles.emptyIcon, isDark && styles.emptyIconDark]}>
-                <Ionicons name="people-outline" size={32} color={isDark ? colors.gold : colors.emerald} />
+                <Ionicons name="people-outline" size={32} color={colors.emerald} />
               </View>
               <Text style={styles.emptyTitle}>
                 {bids.length > 0 ? 'No active bids' : 'No bids yet'}
@@ -1237,65 +1243,66 @@ export function ClientJobDetailScreen() {
               )}
 
               <View style={styles.bidList}>
-                {sortedBids.map(({ offer: bid }) => {
+                {sortedBids.map(({ offer: bid }, index) => {
                   // A const narrows ONCE and survives into the closures — the
                   // five `bid.worker!` assertions this replaces were sound
                   // only by inspection (hardening A8).
                   const worker = bid.worker;
                   const avatarUrl = worker?.avatar_url ?? null;
                   return (
-                    <OfferCard
-                      key={bid.id}
-                      variant="list"
-                      offer={bid}
-                      summary={summaries?.get(bid.worker_id) ?? null}
-                      allInCents={quotes[bid.amount_cents]?.total_cents ?? null}
-                      palette={emeraldColors}
-                      canAccept={canDecideBids}
-                      accepting={acceptingId === bid.id}
-                      disabled={acceptingId !== null && acceptingId !== bid.id}
-                      onAccept={() => confirmAccept(bid)}
-                      onOpenDetail={() =>
-                        navigation.navigate('BidDetail', { job, offerId: bid.id })
-                      }
-                      onViewProfile={
-                        worker
-                          ? () =>
-                              navigation.navigate('WorkerProfile', {
-                                workerId: worker.id,
-                                workerName: worker.full_name ?? undefined,
-                              })
-                          : undefined
-                      }
-                      onLongPressAvatar={
-                        avatarUrl ? () => setAvatarUri(avatarUrl) : undefined
-                      }
-                      canRehire={!!worker && rehirable.has(worker.id)}
-                      onHireAgain={
-                        worker
-                          ? () =>
-                              navigation.navigate('PostJob', {
-                                hireWorkerId: worker.id,
-                                hireWorkerName: worker.full_name ?? 'this worker',
-                              })
-                          : undefined
-                      }
-                      inPlace={{
-                        open: shownOpenBidId === bid.id,
-                        onToggle: () => setOpenBidId(shownOpenBidId === bid.id ? null : bid.id),
-                        ...bidTurn(bid),
-                        onDecline: () => setPendingDecline(bid),
-                        onCounter: () =>
-                          setCounterSheet({
-                            job,
-                            offer: bid,
-                            counterpartyName: worker?.full_name ?? 'this worker',
-                            countersRemaining: bidTurn(bid).countersLeft,
-                          }),
-                        // A2-M5 A9: past the booked time the card makes no "Open until" promise.
-                        windowOver,
-                      }}
-                    />
+                    <EntranceView key={bid.id} index={entranceSlot(index)} skip={bidsEntered}>
+                      <OfferCard
+                        variant="list"
+                        offer={bid}
+                        summary={summaries?.get(bid.worker_id) ?? null}
+                        allInCents={quotes[bid.amount_cents]?.total_cents ?? null}
+                        palette={emeraldColors}
+                        canAccept={canDecideBids}
+                        accepting={acceptingId === bid.id}
+                        disabled={acceptingId !== null && acceptingId !== bid.id}
+                        onAccept={() => confirmAccept(bid)}
+                        onOpenDetail={() =>
+                          navigation.navigate('BidDetail', { job, offerId: bid.id })
+                        }
+                        onViewProfile={
+                          worker
+                            ? () =>
+                                navigation.navigate('WorkerProfile', {
+                                  workerId: worker.id,
+                                  workerName: worker.full_name ?? undefined,
+                                })
+                            : undefined
+                        }
+                        onLongPressAvatar={
+                          avatarUrl ? () => setAvatarUri(avatarUrl) : undefined
+                        }
+                        canRehire={!!worker && rehirable.has(worker.id)}
+                        onHireAgain={
+                          worker
+                            ? () =>
+                                navigation.navigate('PostJob', {
+                                  hireWorkerId: worker.id,
+                                  hireWorkerName: worker.full_name ?? 'this worker',
+                                })
+                            : undefined
+                        }
+                        inPlace={{
+                          open: shownOpenBidId === bid.id,
+                          onToggle: () => setOpenBidId(shownOpenBidId === bid.id ? null : bid.id),
+                          ...bidTurn(bid),
+                          onDecline: () => setPendingDecline(bid),
+                          onCounter: () =>
+                            setCounterSheet({
+                              job,
+                              offer: bid,
+                              counterpartyName: worker?.full_name ?? 'this worker',
+                              countersRemaining: bidTurn(bid).countersLeft,
+                            }),
+                          // A2-M5 A9: past the booked time the card makes no "Open until" promise.
+                          windowOver,
+                        }}
+                      />
+                    </EntranceView>
                   );
                 })}
               </View>
@@ -1326,8 +1333,8 @@ export function ClientJobDetailScreen() {
                   statusReadBanner
                 ) : cancelledPayment ? (
                   <Card palette={emeraldColors} style={[styles.paymentCard, isDark && styles.hairlineDark]}>
-                    <View style={styles.paymentShield}>
-                      <Ionicons name="shield-outline" size={22} color={colors.mark} />
+                    <View style={[styles.paymentShield, isDark && styles.paymentShieldDark]}>
+                      <Ionicons name="shield-outline" size={22} color={isDark ? colors.emerald : colors.mark} />
                     </View>
                     <Text style={[styles.eyebrow, isDark && styles.eyebrowDark]}>
                       {paymentEyebrow()}
@@ -1491,8 +1498,8 @@ export function ClientJobDetailScreen() {
               <HeldPulse paymentId={payment.id} heldAt={payment.held_at}>
               <Card palette={emeraldColors} style={[styles.paymentCard, isDark && styles.hairlineDark]}>
                 {/* Master 17 rings a shield at the payment card's right. */}
-                <View style={styles.paymentShield}>
-                  <Ionicons name="shield-outline" size={22} color={colors.mark} />
+                <View style={[styles.paymentShield, isDark && styles.paymentShieldDark]}>
+                  <Ionicons name="shield-outline" size={22} color={isDark ? colors.emerald : colors.mark} />
                 </View>
                 {/* C4: PAYMENT in every state; the caption carries "Held in protection". */}
                 <Text style={[styles.eyebrow, isDark && styles.eyebrowDark, styles.eyebrowGold]}>
@@ -1521,8 +1528,8 @@ export function ClientJobDetailScreen() {
               // window closed, and a re-read: once the row is voided a fresh
               // checkout follows. Never a payment into a lapsed row.
               <Card palette={emeraldColors} style={[styles.paymentCard, isDark && styles.hairlineDark]}>
-                <View style={styles.paymentShield}>
-                  <Ionicons name="shield-outline" size={22} color={colors.mark} />
+                <View style={[styles.paymentShield, isDark && styles.paymentShieldDark]}>
+                  <Ionicons name="shield-outline" size={22} color={isDark ? colors.emerald : colors.mark} />
                 </View>
                 <Text style={[styles.eyebrow, isDark && styles.eyebrowDark]}>{paymentEyebrow()}</Text>
                 <MoneyText
@@ -1544,8 +1551,8 @@ export function ClientJobDetailScreen() {
               </Card>
             ) : payment ? (
               <Card palette={emeraldColors} style={[styles.paymentCard, isDark && styles.hairlineDark]}>
-                <View style={styles.paymentShield}>
-                  <Ionicons name="shield-outline" size={22} color={colors.mark} />
+                <View style={[styles.paymentShield, isDark && styles.paymentShieldDark]}>
+                  <Ionicons name="shield-outline" size={22} color={isDark ? colors.emerald : colors.mark} />
                 </View>
                 <Text style={[styles.eyebrow, isDark && styles.eyebrowDark]}>
                   {paymentEyebrow()}
@@ -1754,7 +1761,9 @@ export function ClientJobDetailScreen() {
                     <Text style={styles.noticeText}>
                       {payment.release_reason === 'auto_approved'
                         ? 'Approved automatically with no issue reported. The payment is on its way to the worker and shows as released when the transfer lands.'
-                        : `You approved ${workerName}’s work. The payment is on its way to them and shows as released when the transfer lands.`}
+                        : payment.release_reason === 'dispute_resolved'
+                          ? 'Approved by a Brazos decision. The payment is on its way to the worker and shows as released when the transfer lands.'
+                          : `You approved ${workerName}’s work. The payment is on its way to them and shows as released when the transfer lands.`}
                       {reviewedByMe === true ? null : ' Leave a review whenever you like.'}
                     </Text>
                     {/* S6 (N2): until the transfer starts, the server still takes a report and holds the payout. */}
@@ -2064,7 +2073,7 @@ const stylesFor = themedStyles((colors: ColorPalette) => {
     borderColor: colors.border,
   },
   timingGlyphDark: {
-    borderColor: colors.gold,
+    borderColor: withAlpha(colors.emerald, 0.35),
   },
   timingCopy: {
     flex: 1,
@@ -2110,9 +2119,10 @@ const stylesFor = themedStyles((colors: ColorPalette) => {
   },
   // Masters 8 and 16 both draw the scope chip as a gold OUTLINE, not a sage
   // fill — master 16 keeps its label green, which is the tag vocabulary.
+  // Look order 1.2 (2026-11-28): in dark the outline is the mint rim, not gold.
   scopeTagDark: {
     backgroundColor: 'transparent',
-    borderColor: colors.gold,
+    borderColor: withAlpha(colors.emerald, 0.35),
   },
   scopeTagText: {
     ...typography.label,
@@ -2216,6 +2226,9 @@ const stylesFor = themedStyles((colors: ColorPalette) => {
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: colors.gold,
+  },
+  paymentShieldDark: {
+    borderColor: withAlpha(colors.emerald, 0.35),
   },
   workerRowPressed: {
     opacity: 0.72,
@@ -2331,7 +2344,7 @@ const stylesFor = themedStyles((colors: ColorPalette) => {
   },
   emptyIconDark: {
     backgroundColor: 'transparent',
-    borderColor: colors.gold,
+    borderColor: withAlpha(colors.emerald, 0.35),
   },
   emptyTitle: {
     ...typography.heading,
@@ -2406,37 +2419,6 @@ const stylesFor = themedStyles((colors: ColorPalette) => {
     width: '100%',
     maxWidth: 300,
     marginTop: spacing.sm,
-  },
-  successOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.xl,
-  },
-  successCircle: {
-    width: 104,
-    height: 104,
-    borderRadius: radius.pill,
-    backgroundColor: colors.forest,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.sm,
-  },
-  successTitle: {
-    ...typography.heading,
-    fontWeight: '800',
-    color: colors.ink,
-  },
-  successSubtitle: {
-    ...typography.body,
-    color: colors.textMuted,
-    textAlign: 'center',
   },
   });
 });

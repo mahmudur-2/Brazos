@@ -55,36 +55,14 @@ export type ProfileUpdate = {
 export const PUBLIC_PROFILE_COLUMNS =
   'id, full_name, avatar_url, role, bio, language, categories, completion_rate, on_time_pct, accepting_work, availability_note';
 
-const SELF_PROFILE_COLUMNS = `${PUBLIC_PROFILE_COLUMNS}, phone, is_admin, banned`;
-
-function isMissingRpc(error: { code?: string } | null): boolean {
-  return error?.code === 'PGRST202';
-}
-
 /**
  * Update the signed-in user's own editable fields. phase29 revokes direct
  * profile UPDATE and rejects protected keys inside update_my_profile().
- *
- * The PGRST202 fallback is only for the pre-migration development window: it
- * keeps the existing development database usable until phase29 is applied. Once the
- * function exists, every other error is returned and never bypassed.
  */
-export async function updateProfile(userId: string, patch: ProfileUpdate) {
-  const rpcResult = await supabase
+export async function updateProfile(patch: ProfileUpdate) {
+  const { data, error } = await supabase
     .rpc('update_my_profile', { p_patch: patch })
     .maybeSingle();
-
-  if (!isMissingRpc(rpcResult.error)) {
-    return { data: rpcResult.data as Profile | null, error: rpcResult.error };
-  }
-
-  const { data, error } = await supabase
-    .from('profiles')
-    .update(patch)
-    .eq('id', userId)
-    .select(SELF_PROFILE_COLUMNS)
-    .maybeSingle();
-
   return { data: data as Profile | null, error };
 }
 
@@ -121,35 +99,15 @@ export async function setMyActiveMode(mode: 'customer' | 'worker') {
 }
 
 /** Fetch the signed-in user's complete profile, including their own phone. */
-export async function fetchMyProfile(userId: string) {
-  const rpcResult = await supabase.rpc('get_my_profile').maybeSingle();
-  if (!isMissingRpc(rpcResult.error)) {
-    return { data: rpcResult.data as Profile | null, error: rpcResult.error };
-  }
-
-  const { data, error } = await supabase
-    .from('profiles')
-    .select(SELF_PROFILE_COLUMNS)
-    .eq('id', userId)
-    .maybeSingle();
-
+export async function fetchMyProfile() {
+  const { data, error } = await supabase.rpc('get_my_profile').maybeSingle();
   return { data: data as Profile | null, error };
 }
 
 /** Check the signed-in account's ban flag without exposing it on public reads. */
-export async function fetchCurrentUserBanned(userId: string) {
-  const rpcResult = await supabase.rpc('current_user_is_banned');
-  if (!isMissingRpc(rpcResult.error)) {
-    return { data: rpcResult.data === true, error: rpcResult.error };
-  }
-
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('banned')
-    .eq('id', userId)
-    .maybeSingle();
-
-  return { data: data?.banned === true, error };
+export async function fetchCurrentUserBanned() {
+  const { data, error } = await supabase.rpc('current_user_is_banned');
+  return { data: data === true, error };
 }
 
 /**
@@ -157,14 +115,10 @@ export async function fetchCurrentUserBanned(userId: string) {
  * else's moderation state a client may ask for. `banned` is not in the public
  * column list (phase29 revoked it), so this narrow SECURITY DEFINER answer is
  * the only way to know, and it returns a boolean rather than the reason.
- *
- * Treated as "active" when the RPC is missing (an unmigrated database): the
- * server refuses the action either way, so a false negative here would only
- * hide a working button.
  */
 export async function isProfileActive(userId: string) {
   const { data, error } = await supabase.rpc('is_profile_active', { p_user: userId });
-  if (error) return { data: isMissingRpc(error), error };
+  if (error) return { data: false, error };
   return { data: data === true, error: null };
 }
 

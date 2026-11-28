@@ -77,8 +77,8 @@ test('C4 · every state × viewer has a caption, and none says paid or received 
 });
 
 test('C4 · the table says the right thing for the states that matter most', () => {
-  assert.equal(paymentCaption({ status: 'held' }, 'customer'), 'Held in protection — released when you approve');
-  assert.equal(paymentCaption({ status: 'held' }, 'worker'), 'Held in protection — yours when the customer approves');
+  assert.equal(paymentCaption({ status: 'held' }, 'customer'), 'Held in protection — released when the work is approved');
+  assert.equal(paymentCaption({ status: 'held' }, 'worker'), 'Held in protection — yours when the work is approved');
   // D23: approval outranks the protection sentence. Codex R8-A1: the payout under the database's fact
   // only, and an open issue first (an issue reported after the timer's approval).
   assert.equal(paymentCaption({ status: 'held', releaseRequested: true, payoutOnItsWay: true, counterpartFirstName: 'Sam' }, 'customer'), 'Approved — on its way to Sam');

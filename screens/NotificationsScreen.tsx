@@ -6,6 +6,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { DetailScreen } from '../ui/templates/DetailScreen';
 import type { ScreenState } from '../ui/templates/ScreenStates';
 import { Card } from '../components/Card';
+import { PressScale } from '../components/PressScale';
+import { PRESS_DIM } from '../components/PressScale.shared';
 import { useAuth } from '../hooks/useAuth';
 import { useNotificationModeBridge } from '../hooks/useNotificationModeBridge';
 import { alertAsync } from '../lib/dialog';
@@ -232,13 +234,14 @@ export function NotificationsScreen() {
     const routable = canRouteNotification({ ...n.data, type: n.type });
     const tone = kindColour(n.type, colors);
     return (
-      <Pressable
+      <PressScale
+        haptic={false}
+        dim={PRESS_DIM}
         key={entry.key}
-        style={({ pressed }) => [
+        style={[
           styles.row,
           index > 0 && styles.rowDivided,
           entry.unread && styles.rowUnread,
-          pressed && routable && styles.rowPressed,
         ]}
         onPress={routable ? () => open(entry) : undefined}
         disabled={!routable}
@@ -265,7 +268,7 @@ export function NotificationsScreen() {
         {routable ? (
           <Ionicons name="chevron-forward" size={16} color={colors.textSubtle} style={styles.chevron} />
         ) : null}
-      </Pressable>
+      </PressScale>
     );
   };
 
@@ -366,9 +369,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
   // Unread keeps its soft tint (light's mint wash; a faint one in dark).
   rowUnread: {
     backgroundColor: withAlpha(colors.emerald, 0.07),
-  },
-  rowPressed: {
-    opacity: 0.8,
   },
   well: {
     width: 40,

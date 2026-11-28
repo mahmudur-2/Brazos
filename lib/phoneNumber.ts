@@ -193,16 +193,5 @@ export function maskE164(value: string): string {
   return `+${country.dial} ${formatNational(country, hidden + visible)}`.trimEnd();
 }
 
-/**
- * Split a stored E.164 value back into a country + national pair, for
- * pre-filling the field from an existing profile. Falls back to the default
- * country when the value isn't in E.164 form.
- */
-export function fromE164(value: string): { country: Country; national: string } {
-  const split = splitInternational(value);
-  if (split) return split;
-  return { country: DEFAULT_COUNTRY, national: digitsOf(value) };
-}
-
 export { DEFAULT_COUNTRY, findCountry };
 export type { Country };

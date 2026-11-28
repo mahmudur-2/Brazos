@@ -34,7 +34,6 @@ const {
   clampNational,
   findCountry,
   formatNational,
-  fromE164,
   isNanp,
   maskE164,
   nationalDigits,
@@ -165,16 +164,6 @@ test('NANP numbers use the reference grouping and other countries are left alone
   assert.equal(formatNational(US, '3473'), '347 3');
   // Nothing is invented for a country whose grouping we don't know.
   assert.equal(formatNational(GB, '7911123456'), '7911123456');
-});
-
-test('a stored E.164 value round-trips back into the field', () => {
-  const parsed = fromE164('+17185550123');
-  assert.equal(parsed.country.code, 'US');
-  assert.equal(parsed.national, '7185550123');
-  assert.equal(toE164(parsed.country, parsed.national), '+17185550123');
-
-  // Anything that isn't E.164 falls back to the default rather than guessing.
-  assert.equal(fromE164('718-555-0123').country.code, 'US');
 });
 
 // ---------------------------------------------------------------------------

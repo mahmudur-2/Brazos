@@ -43,6 +43,8 @@ import {
   fetchJobPaymentState,
   fetchJobRefundIssue,
   fetchJobTip,
+  fetchTipById,
+  isHeld,
   isReleased,
   isReleaseRequested,
   type Payment,
@@ -150,6 +152,8 @@ export function ReviewAndTipScreen() {
   // begin and the confirm, and the unmount guard the poll checks each tick.
   const [tipPhase, setTipPhase] = useState<TipPhase>('idle');
   const tipSessionRef = useRef<CheckoutSession | null>(null);
+  // A2 (P8-07): the tip attempt the poll and the re-check follow, by its payment id.
+  const tipAttemptRef = useRef<string | null>(null);
   const activeRef = useRef(true);
 
   useEffect(() => {
@@ -231,12 +235,14 @@ export function ReviewAndTipScreen() {
   const tipPending = !!tip && tip.status === 'unfunded';
   const tipDone = !!tip && !tipPending;
   // TRUTH-R: which body the tip card shows, decided once; 'controls' = a tip can still be sent.
+  // A2 (P8-18): a refunded job payment never reaches the worker, so begin_tip_payment refuses a tip.
   const tipView =
     tipDone && tip ? 'done'
     : paymentsMode === 'disabled' ? 'disabled'
     : !stripe ? 'none'
     : !paymentsEnabled ? 'paused'
     : !payment ? 'noPayment'
+    : payment.status === 'refunded' || payment.status === 'partially_refunded' ? 'refunded'
     : !released ? 'notReleased'
     : !stripeReady() ? 'unavailable'
     : tipPhase === 'confirming' ? 'confirming'
@@ -275,13 +281,20 @@ export function ReviewAndTipScreen() {
         const earlier = earlierTipNotice(row?.amount_cents, tipCents, formatBudget);
         if (earlier) await alertAsync(earlier.title, earlier.message);
         if (!activeRef.current) return;
-        await confirmCardTip();
+        await confirmCardTip(session.data.paymentId);
         return;
       }
       tipSessionRef.current = session.data;
       const { data: row, error: rowError } = await fetchJobTip(job.id);
       if (!activeRef.current) return;
       // TRUTH-R: the dialog names the row's own charge, so with no fresh row it does not open.
+      // A2 (P8-07): nor with another visit's row: its amount is not this session's.
+      if (row && row.id !== session.data.paymentId) {
+        tipSessionRef.current = null;
+        await alertAsync('Could not start the tip', 'Another tip was started for this job. Check the amount and try again.');
+        await load();
+        return;
+      }
       if (!row) {
         tipSessionRef.current = null;
         await alertAsync(
@@ -323,7 +336,7 @@ export function ReviewAndTipScreen() {
         await load();
         return;
       }
-      await confirmCardTip();
+      await confirmCardTip(session.paymentId);
     } finally {
       tipSessionRef.current = null;
       sendingTipRef.current = false;
@@ -332,19 +345,21 @@ export function ReviewAndTipScreen() {
   }
 
   /**
-   * The poll (R6a D7's shape): fetchJobTip every 2 seconds for up to 30
+   * The poll (R6a D7's shape): fetchTipById every 2 seconds for up to 30
    * seconds after a successful sheet. "Seen" starts true — create-payment
    * returned the row's id — so a row that reads null now IS the failed/voided
    * signal. Charged (held) or released is success: payment_intent.succeeded
    * holds the tip and queues its transfer at once (B1), and transfer.created
    * releases it.
    */
-  async function confirmCardTip() {
+  async function confirmCardTip(paymentId: string) {
+    // A2 (P8-07): this attempt by its own id; the re-check reads the same one.
+    tipAttemptRef.current = paymentId;
     setTipPhase('confirming');
     const startedAt = Date.now();
     let seen = true;
     while (activeRef.current && Date.now() - startedAt < CHECKOUT_POLL_TIMEOUT_MS) {
-      const { data, error } = await fetchJobTip(job.id);
+      const { data, error } = await fetchTipById(paymentId);
       if (!activeRef.current) return;
       if (!error) {
         const outcome = classifyTipPoll({ status: data?.status ?? null, seen });
@@ -371,7 +386,9 @@ export function ReviewAndTipScreen() {
 
   /** The third branch's re-read — one read, never a second tip. */
   async function recheckTip() {
-    const { data, error } = await fetchJobTip(job.id);
+    const paymentId = tipAttemptRef.current;
+    if (!paymentId) return;
+    const { data, error } = await fetchTipById(paymentId);
     if (!activeRef.current || error) return;
     const outcome = classifyTipPoll({ status: data?.status ?? null, seen: true });
     if (data) setTip(data);
@@ -387,6 +404,7 @@ export function ReviewAndTipScreen() {
     }
   }
 
+  // A2 (P8-18): only a held payment waits on approval; a refunded one opens the review.
   const gateState = missing
     ? {
         kind: 'empty' as const,
@@ -417,7 +435,7 @@ export function ReviewAndTipScreen() {
                 message: loadError,
                 onRetry: () => void load(),
               }
-            : payment && !released && !releaseRequested
+            : payment && isHeld(payment) && !releaseRequested
             ? {
                 kind: 'empty' as const,
                 title: 'Approve the work first',
@@ -580,20 +598,29 @@ export function ReviewAndTipScreen() {
                   payoutOnItsWay={isPayoutOnItsWay(payment)}
                   counterpartFirstName={firstNameOf(workerName)}
                 />
-                <Text style={styles.cardNote}>
-                  {released
-                    ? payment.release_reason === 'auto_approved'
-                      ? 'Released automatically.'
-                      : 'Released on your approval.'
-                    : !isPayoutOnItsWay(payment)
-                      ? // Codex R5-A5, R7-A3: never "on its way" beside a refund of this payment (queued, failed or arranged).
-                        payment.release_reason === 'auto_approved'
-                        ? 'Approved automatically.'
-                        : 'Approved on your say-so.'
-                      : payment.release_reason === 'auto_approved'
-                        ? 'Approved automatically. The payment is on its way to the worker and shows as released when the transfer lands.'
-                        : 'Approved on your say-so. The payment is on its way to the worker and shows as released when the transfer lands.'}
-                </Text>
+                {/* A2 (P8-18): a refunded payment was neither released nor approved: the caption alone. */}
+                {released || releaseRequested ? (
+                  <Text style={styles.cardNote}>
+                    {released
+                      ? payment.release_reason === 'auto_approved'
+                        ? 'Released automatically.'
+                        : payment.release_reason === 'dispute_resolved'
+                          ? 'Released by a Brazos decision.'
+                          : 'Released on your approval.'
+                      : !isPayoutOnItsWay(payment)
+                        ? // Codex R5-A5, R7-A3: never "on its way" beside a refund of this payment (queued, failed or arranged).
+                          payment.release_reason === 'auto_approved'
+                          ? 'Approved automatically.'
+                          : payment.release_reason === 'dispute_resolved'
+                            ? 'Approved by a Brazos decision.'
+                            : 'Approved on your say-so.'
+                        : payment.release_reason === 'auto_approved'
+                          ? 'Approved automatically. The payment is on its way to the worker and shows as released when the transfer lands.'
+                          : payment.release_reason === 'dispute_resolved'
+                            ? 'Approved by a Brazos decision. The payment is on its way to the worker and shows as released when the transfer lands.'
+                            : 'Approved on your say-so. The payment is on its way to the worker and shows as released when the transfer lands.'}
+                  </Text>
+                ) : null}
               </Card>
             ) : null}
 
@@ -660,6 +687,8 @@ export function ReviewAndTipScreen() {
                     This job finished without a protected payment, so there is no
                     payment to add a tip onto.
                   </Text>
+                ) : tipView === 'refunded' ? (
+                  <Text style={styles.cardNote}>A tip can’t be added to a refunded job payment.</Text>
                 ) : tipView === 'notReleased' && payment ? (
                   // D23: approved, payout pending — begin_tip_payment refuses
                   // until the transfer lands. A10a (2026-10-03): the tip opens
@@ -682,9 +711,8 @@ export function ReviewAndTipScreen() {
                 ) : tipView === 'timeout' ? (
                   <>
                     <Text style={styles.cardNote}>
-                      The card was charged, but the app hasn’t seen the tip confirm
-                      yet. Check again shortly — once it confirms, the tip shows
-                      here.
+                      The app hasn’t seen the tip confirm yet. Check again
+                      shortly — once it confirms, the tip shows here.
                     </Text>
                     <Button
                       title="Check Again"

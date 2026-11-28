@@ -111,7 +111,7 @@ export function acceptOfferConfirmMessage(input: {
   const selects = 'This selects their bid for the job — the other active bids will no longer be eligible.';
   const next =
     input.savedCardLabel && quote
-      ? ` ${input.savedCardLabel} is charged the total now, and the funds are held in protection until you approve the work.`
+      ? ` ${input.savedCardLabel} is charged the total now, and the funds are held in protection until the work is approved.`
       : ' Next you’ll protect the payment in checkout.';
   // A2: what cancelling costs is said before the money moves — one sentence, one constant.
   return `${lines}${selects}${next}

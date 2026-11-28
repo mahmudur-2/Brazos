@@ -69,13 +69,13 @@ test('S6 · "Report an Issue" follows the server: after an automatic approval wh
   assert.equal(canOfferIssueReport(null, false), false);
 });
 
-test('S6 · a card dispute: the held captions say the bank, never "released when you approve"', () => {
+test('S6 · a card dispute: the held captions say the bank, never "released when the work is approved"', () => {
   const facts = { status: 'held' };
   assert.equal(paymentCaption({ ...facts, cardDispute: 'open' }, 'customer'), 'Held — your bank is reviewing this payment');
   assert.equal(paymentCaption({ ...facts, cardDispute: 'lost' }, 'customer'), 'Held — your bank returned part of this charge; Brazos decides the rest');
   assert.equal(paymentCaption({ ...facts, cardDispute: 'open' }, 'worker'), 'Held — Brazos is reviewing this payment');
   assert.equal(paymentCaption({ ...facts, cardDispute: 'lost' }, 'worker'), 'Held — Brazos is reviewing this payment');
-  assert.equal(paymentCaption(facts, 'customer'), 'Held in protection — released when you approve', 'control');
+  assert.equal(paymentCaption(facts, 'customer'), 'Held in protection — released when the work is approved', 'control');
   // A failed refund still comes first for the customer.
   assert.equal(paymentCaption({ ...facts, cardDispute: 'open', refundFailed: true }, 'customer'), 'Refund didn’t go through — Brazos will arrange it');
 });

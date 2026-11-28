@@ -6,12 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { buildLine } from '../scripts/e2e-build.mjs';
+import { STAGING_REF } from '../scripts/supabase-ref.mjs';
 
 /**
- * The e2e iOS workflow: Maestro flows on a GitHub macOS runner against an EAS
- * simulator build. It starts a build (metered quota) only when the dispatch sets
- * build_this_commit, never submits, never reaches Supabase, and consumes only the
- * secrets below. The run summary says whether the app was made from this commit.
+ * The e2e iOS workflow: Maestro flows on a GitHub macOS runner against a simulator
+ * app. It builds the app of this commit on the Mac itself (a local build, no
+ * metered EAS build) unless the dispatch names an EAS build, never submits, never
+ * reaches Supabase, and consumes only the secrets below. The run summary says
+ * whether the app was made from this commit.
  */
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -69,24 +71,91 @@ test('e2e iOS reads only the Expo token, the four Maestro test-account secrets a
 /** One job's block (two-space indent under jobs:), comments removed. */
 const job = (name) => code.match(new RegExp(`^  ${name}:\\n((?: {4}.*\\n|[ \\t]*\\n)*)`, 'm'))?.[1] ?? '';
 
-test('e2e iOS builds only when build_this_commit is set, only the e2e-test app, and never submits or reaches Supabase', () => {
+test('e2e iOS builds the app of this commit on the Mac (a local build, never a metered EAS build), only the e2e-test app, and never submits or reaches Supabase', () => {
   assert.doesNotMatch(code, /supabase\.co/i);
-  // build:list and build:view only read; any other EAS build verb is metered quota.
+  // build:list and build:view only read; any other EAS build verb without --local is metered quota.
   const builds = [...code.matchAll(/\beas(?:-cli(?:@\S+)?)?\s+(?:build(?!:(?:list|view)\b)|workflow:run)[^\n]*/g)].map((m) => m[0]);
-  assert.deepEqual(builds, ['eas-cli@27.7.0 build --platform ios --profile e2e-test --non-interactive --json > "$RUNNER_TEMP/build.json"']);
-  assert.ok(job('build').includes(builds[0]), 'the build runs in the build job');
-  assert.match(job('build'), /^ {4}if: inputs\.build_this_commit$/m);
-  assert.match(code, /^ {6}build_this_commit:\n(?: {8}.*\n)*? {8}type: boolean\n(?: {8}.*\n)*? {8}default: false\n/m);
+  assert.deepEqual(builds, ['eas-cli@27.7.0 build --local --platform ios --profile e2e-test --non-interactive --output "$archive"']);
+  assert.doesNotMatch(code, /build_this_commit|ubuntu-latest/);
+  assert.deepEqual([...code.matchAll(/^  (\w+):\n {4}name:/gm)].map((m) => m[1]), ['maestro'], 'one job');
   assert.doesNotMatch(code, /\bsubmit\b/);
 });
 
-test('e2e iOS tests the build it just made, and runs no flow when that build failed', () => {
+test('e2e iOS tests the app it just built, or the EAS build the dispatch names, after checking its public values', () => {
   const maestro = job('maestro');
-  assert.match(maestro, /^ {4}needs: build$/m);
-  assert.match(maestro, /^ {4}if: \$\{\{ !cancelled\(\) && \(needs\.build\.result == 'success' \|\| needs\.build\.result == 'skipped'\) \}\}$/m);
-  assert.match(maestro, /^ {10}BUILD_ID: \$\{\{ needs\.build\.outputs\.build_id \|\| inputs\.build_id \}\}$/m);
-  assert.match(job('build'), /^ {6}build_id: \$\{\{ steps\.build\.outputs\.build_id \}\}$/m);
+  assert.doesNotMatch(maestro, /^ {4}(needs|if):/m);
+  assert.match(maestro, /^ {4}timeout-minutes: 240$/m);
+  assert.match(maestro, /^ {10}BUILD_ID: \$\{\{ inputs\.build_id \}\}$/m);
+  assert.match(maestro, /if \[ -n "\$BUILD_ID" \]; then\n(?:.*\n)*?\s+npx --yes eas-cli@27\.7\.0 build:view "\$BUILD_ID" --json > "\$meta"\n/);
   assert.match(maestro, /url=\$\(node scripts\/e2e-build\.mjs "\$meta"\)/);
+  // The Xcode of Expo's sdk-54 cloud image, for the build step only.
+  assert.match(maestro, /^ {10}DEVELOPER_DIR: \/Applications\/Xcode_26\.0\.1\.app\/Contents\/Developer$/m);
+  const check = maestro.indexOf(`npx --yes eas-cli@27.7.0 env:exec preview 'node scripts/e2e-app-check.mjs "$APP_PATH"' --non-interactive`);
+  assert.ok(check > 0, 'the app check runs in the preview environment');
+  assert.ok(check < maestro.indexOf('xcrun simctl install booted'), 'the app is checked before it is installed');
+});
+
+// The repo is public, so the log is public: every non-public preview value is masked before the build can print it.
+test("e2e iOS masks the preview environment's non-public values before the build, prints none, and removes the pulled file", () => {
+  const maestro = job('maestro');
+  const start = maestro.indexOf("- name: Mask the preview environment's non-public values in this log");
+  assert.ok(start > 0, 'no mask step');
+  assert.ok(start < maestro.indexOf('build --local'), 'the mask step runs before the build');
+  const step = maestro.slice(start, maestro.indexOf('      - name: ', start + 1));
+  assert.match(step, /^ {10}file="\$RUNNER_TEMP\/preview\.env"\n {10}trap 'rm -f "\$file"; rm -rf \.eas\/\.env' EXIT\n {10}npx --yes eas-cli@27\.7\.0 env:pull preview --path "\$file" --non-interactive\n {10}node scripts\/e2e-mask\.mjs "\$file"\n/m);
+  assert.doesNotMatch(step, /\bset -x\b|\bcat\b|\becho\b|\bprintf\b|::add-mask::/, 'the step itself prints nothing');
+});
+
+test('e2e-mask.mjs masks every line of every value whose name is not EXPO_PUBLIC_, and prints nothing else', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'brazos-mask-'));
+  const file = join(dir, 'preview.env');
+  writeFileSync(
+    file,
+    [
+      '# Environment: preview',
+      '',
+      'EXPO_PUBLIC_SUPABASE_URL=https://public.example',
+      'SENTRY_AUTH_TOKEN=sntrys_abc',
+      'PEM=-----BEGIN KEY-----',
+      'QUJDREVGR0g=',
+      '-----END KEY-----',
+      'EMPTY=',
+      '# ROBOT=***** (secret)',
+    ].join('\n')
+  );
+  const run = spawnSync(process.execPath, [join(root, 'scripts/e2e-mask.mjs'), file], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const lines = run.stdout.trim().split('\n');
+  assert.ok(lines.every((line) => line.startsWith('::add-mask::')), 'it prints only mask commands');
+  const masked = lines.map((line) => line.slice('::add-mask::'.length));
+  for (const value of ['sntrys_abc', '-----BEGIN KEY-----', 'QUJDREVGR0g=', '-----END KEY-----']) {
+    assert.ok(masked.includes(value), `${value} is not masked`);
+  }
+  assert.ok(!run.stdout.includes('https://public.example'), 'an EXPO_PUBLIC_ value is public and stays readable');
+  assert.ok(!masked.includes(''), 'no empty mask');
+});
+
+test('e2e-app-check.mjs passes only on a bundle with the staging values and a Stripe TEST key', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'brazos-app-'));
+  const good = {
+    EXPO_PUBLIC_SUPABASE_URL: `https://${STAGING_REF}.supabase.co`,
+    EXPO_PUBLIC_SUPABASE_KEY: 'sb_publishable_abc123',
+    EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY: 'pk_test_abc123',
+  };
+  const check = (values, bundle = Object.values(values).join(' ')) => {
+    writeFileSync(join(dir, 'main.jsbundle'), bundle);
+    return spawnSync(process.execPath, [join(root, 'scripts/e2e-app-check.mjs'), dir], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, ...values },
+    });
+  };
+  const ok = check(good);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  for (const value of Object.values(good)) assert.ok(!ok.stdout.includes(value), 'a value is printed');
+  assert.equal(check({ ...good, EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY: 'pk_live_abc123' }).status, 1);
+  assert.equal(check({ ...good, EXPO_PUBLIC_SUPABASE_URL: 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co' }).status, 1);
+  assert.equal(check(good, 'nothing').status, 1);
+  assert.equal(check(good, Object.values(good).join(' ') + ' sb_secret_x').status, 1);
 });
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';

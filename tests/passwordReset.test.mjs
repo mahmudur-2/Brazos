@@ -86,6 +86,16 @@ test('the dispatcher asks before opening another account link, and says when a l
   assert.ok(app.indexOf('recoveryNeedsConsent(') < app.indexOf('await beginRecovery(recovery)'), 'consent comes before setSession');
 });
 
+test('A3: a reset link never switches accounts while this phone is deleting its account', () => {
+  const app = read('App.tsx').replace(/\r\n/g, '\n');
+  const start = app.indexOf('const openRecovery = async');
+  const guard = app.indexOf('if (deletionInProgress.current) return;', start);
+  assert.ok(start > 0 && guard > start, 'openRecovery checks the deletion mark');
+  assert.ok(guard > app.indexOf('recoveryNeedsConsent(', start), 'after the consent (a deletion may start while it is open)');
+  assert.ok(guard < app.indexOf('await beginRecovery(recovery)', start), 'and before setSession');
+  assert.match(read('lib/accountDeletion.ts'), /export const deletionInProgress = \{ current: false \};/);
+});
+
 test('A4: the new-password screen has a way out that clears the pending flag and signs out', () => {
   const screen = read('screens/ResetPasswordScreen.tsx');
   assert.match(screen, /Cancel and Sign Out/);

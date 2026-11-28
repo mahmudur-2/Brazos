@@ -80,6 +80,11 @@ test('[static] D7: every section label spreads EYEBROW_TYPE and sets no size, we
     }
   }
   assert.ok(labels >= 35, `the census must actually find the labels (found ${labels})`);
+  // Look order 1.5 (2026-11-28): "Posted By" on the open job is a section label, the one eyebrow;
+  // the bid card headings keep the display title.
+  const jobDetail = read('screens/JobDetailScreen.tsx');
+  assert.match(jobDetail, /<Text accessibilityRole="header" style=\{styles\.posterTitle\}>Posted By<\/Text>/);
+  assert.match(jobDetail, /\n  posterTitle: eyebrowStyle\(colors\),\n/);
 });
 
 test('[static] D7 review: a label in a third-of-the-phone tile shrinks to one line rather than breaking mid-word', () => {
@@ -88,6 +93,14 @@ test('[static] D7 review: a label in a third-of-the-phone tile shrinks to one li
     read('screens/EarningsScreen.tsx'),
     /<Text style=\{styles\.bucketLabel\} numberOfLines=\{1\} adjustsFontSizeToFit minimumFontScale=\{0\.75\}>/,
   );
+});
+
+test('[static] look 1.3: the bid form\'s chip groups wear the shared field label, not a second label look', () => {
+  const composer = read('components/OfferComposer.tsx');
+  assert.doesNotMatch(composer, /chipLabel/);
+  assert.match(composer, /import \{ FieldLabel, TextField \} from '\.\/TextField';/);
+  assert.match(composer, /<FieldLabel>When can you start<\/FieldLabel>/);
+  assert.match(composer, /<FieldLabel>How long<\/FieldLabel>/);
 });
 
 test('[static] D7: the Filters section label is the eyebrow colour, not the muted grey', () => {

@@ -57,7 +57,6 @@ test('no app code reads profiles.rating_avg or profiles.rating_count', () => {
     'lib/profiles.ts',
     'lib/workerSearch.ts',
     'screens/WorkerSearchScreen.tsx',
-    'screens/CompareBidsScreen.tsx',
     'components/OfferCard.tsx',
     'hooks/useJobOffers.ts',
   ]) {
@@ -95,10 +94,8 @@ test('bid ranking reads the revealed per-role summary', () => {
   assert.match(compareBids, /shown_average/);
   assert.match(compareBids, /is_new/);
   assert.match(compareBids, /revealed_total/);
-  // knownRating is a fact only once at least one review is REVEALED; the
-  // badge needs the "New" threshold cleared, not a raw count.
+  // knownRating is a fact only once at least one review is REVEALED.
   assert.match(compareBids, /total > 0 && shown != null \? shown : null/);
-  assert.match(compareBids, /top\.worker\?\.is_new !== false/);
 });
 
 test('every list surface makes ONE batch summary call for the ids it renders', () => {
@@ -129,10 +126,8 @@ test('every list surface makes ONE batch summary call for the ids it renders', (
     assert.doesNotMatch(source, /profile_review_summaries/, `${file} must not name the RPC itself`);
   }
 
-  // Compare Bids and Client Job Detail share the hook's one call; the hook's
-  // read is opt-in so BidDetail (already on the single summary) issues no
-  // second request.
-  assert.match(codeOnly(read('screens/CompareBidsScreen.tsx')), /useJobOffers\([^)]*summaries: true/);
+  // Client Job Detail uses the hook's one call; the hook's read is opt-in so
+  // BidDetail (already on the single summary) issues no second request.
   assert.match(codeOnly(read('screens/ClientJobDetailScreen.tsx')), /useJobOffers\([^)]*summaries: true/);
   assert.doesNotMatch(codeOnly(read('screens/BidDetailScreen.tsx')), /summaries: true/);
 });

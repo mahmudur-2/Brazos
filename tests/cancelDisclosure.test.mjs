@@ -38,5 +38,5 @@ test('the accept confirm and Checkout both show it, from the constant and not a 
 });
 
 test('checkout says the payment is held, and that it is not insurance', () => {
-  assert.equal(PAYMENT_HELD_NOT_INSURANCE, 'Your payment is held until you approve the work. It is not insurance.');
+  assert.equal(PAYMENT_HELD_NOT_INSURANCE, 'Your payment is held until the work is approved. It is not insurance.');
 });

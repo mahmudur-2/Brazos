@@ -31,7 +31,7 @@ address / approximate area, Back keeps the draft (MyJobsHub shows Draft), Publis
 
 ## F3 customer: offers, pay, approve, review (needs WORKER to have bid: F6 runs first)
 MyJobsHub: Active / Review / Closed tabs, card → ClientJobDetail. ClientJobDetail: offers list,
-Compare bids → CompareBids (sort, pick) → BidDetail: Accept → Checkout, Counter → Counteroffer
+sort chips, bid row → BidDetail: Accept → Checkout, Counter → Counteroffer
 (amount prompt, send), Decline. Checkout: amount shown as charge (no fee line), Save card toggle,
 Pay → Stripe test sheet (4242) → JobConfirmed (held state copy, Done). Edit job / Delete job
 (confirm dialog; delete only before accept). Chat from job. After worker completes (F7):
@@ -57,8 +57,8 @@ Support (mailto opens), Admin reports (admin account only: list, dismiss, ban), 
 WorkerHome: hero, categories tiles, search bar → results, Map tab. Map: pins cluster, filter
 sheet (radius chips, sort, category), peek sheet drag, pin → CellJobs list → JobDetail.
 WorkerResults: list, distance chips, card → JobDetail. JobDetail (market): approximate area only
-(never an exact address before hire, P too), match reasons, poster trust counts, Submit bid →
-SubmitBid (OfferComposer: amount, message, availability chips, send) → BidSent (Done). Counter
+(never an exact address before hire, P too), match reasons, poster trust counts, Write a Bid →
+bid sheet (OfferComposer: amount, message, availability chips, send) → "Bid sent" on JobDetail. Counter
 on a customer counter. Withdraw bid. Report job.
 
 ## F7 worker: do the job, get paid

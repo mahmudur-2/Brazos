@@ -8,7 +8,7 @@ import { MoneyText } from '../ui/primitives/MoneyText';
 import { DetailScreen } from '../ui/templates/DetailScreen';
 import type { ScreenState } from '../ui/templates/ScreenStates';
 import { fetchJobPayment, isHeld, type Payment } from '../lib/payments';
-import { customerChargeCents, isRefundArranged, isRefundFailed } from '../lib/paymentRules';
+import { customerChargeCents, isRefundArranged, isRefundFailed, isRefundQueued } from '../lib/paymentRules';
 import { invalidateJobs } from '../lib/queryClient';
 import { fetchProfileById, type Profile } from '../lib/profiles';
 import { arrivalWindowLabel } from '../lib/jobs';
@@ -74,7 +74,8 @@ export function JobConfirmedScreen() {
   );
 
   const workerName = worker?.full_name ?? 'your worker';
-  const confirmed = !!payment && isHeld(payment);
+  // A2 (P8-14): a held payment whose refund is queued (the job was cancelled) confirms nothing.
+  const confirmed = !!payment && isHeld(payment) && !isRefundQueued(payment);
 
   // Anything short of held: report the truth, never the celebration.
   if (!loaded || error || !confirmed) {
@@ -82,15 +83,23 @@ export function JobConfirmedScreen() {
       ? { kind: 'loading', variant: 'spinner' }
       : error
         ? { kind: 'error', message: error, onRetry: () => void load() }
-        : {
-            kind: 'empty',
-            title: 'Not confirmed yet',
-            body: payment
-              ? 'The payment is authorized but not yet protected. Finish checkout to confirm the job.'
-              : 'This job’s payment hasn’t been set up yet. Protect it in checkout to confirm the job.',
-            actionLabel: 'Go to checkout',
-            onAction: () => navigation.replace('Checkout', { job }),
-          };
+        : payment && isRefundQueued(payment)
+          ? {
+              kind: 'empty',
+              title: 'Not confirmed',
+              body: 'A refund of this payment has started. The job page shows where it stands.',
+              actionLabel: 'Back to the Job',
+              onAction: goBackOrHome,
+            }
+          : {
+              kind: 'empty',
+              title: 'Not confirmed yet',
+              body: payment
+                ? 'The payment is authorized but not yet protected. Finish checkout to confirm the job.'
+                : 'This job’s payment hasn’t been set up yet. Protect it in checkout to confirm the job.',
+              actionLabel: 'Go to checkout',
+              onAction: () => navigation.replace('Checkout', { job }),
+            };
     return (
       <DetailScreen
         title="Job Confirmed"
@@ -142,7 +151,7 @@ export function JobConfirmedScreen() {
             {/* The money fact — the row reads held, which is the only state
                 this screen renders over. */}
             <Text style={styles.paymentNote}>
-              Your card was charged. Nothing reaches the worker until you approve the finished work.
+              Your card was charged. Nothing reaches the worker until the finished work is approved.
             </Text>
           </View>
         </Card>

@@ -92,6 +92,7 @@ import { BOOKED_TIME_PASSED, jobWindowOver } from '../lib/paymentRules';
 import { serverNowMs } from '../lib/serverClock';
 import {
   EYEBROW_TYPE,
+  eyebrowStyle,
   layout,
   radius,
   spacing,
@@ -782,8 +783,8 @@ export function JobDetailScreen() {
                 <CategoryGlyph
                   name={JOB_CATEGORY_ICONS[job.category] ?? 'ellipsis-horizontal'}
                   size={22}
-                  color={isDark ? colors.gold : accent.icon}
-                  filled
+                  color={isDark ? colors.emerald : accent.icon}
+                  filled={!isDark}
                   bare
                 />
               </View>
@@ -1057,7 +1058,7 @@ export function JobDetailScreen() {
                 </Card>
               ) : poster ? (
                 <Card style={styles.posterCard}>
-                  <Text accessibilityRole="header" style={styles.sectionTitle}>Posted By</Text>
+                  <Text accessibilityRole="header" style={styles.posterTitle}>Posted By</Text>
                   <View style={styles.posterRow}>
                     <Avatar name={poster.full_name} uri={poster.avatar_url} size={48} />
                     <View style={styles.posterCopy}>
@@ -1383,6 +1384,8 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
   posterCard: {
     gap: spacing.md,
   },
+  // Look order 1.5: "Posted By" is a section label, the one eyebrow.
+  posterTitle: eyebrowStyle(colors),
   posterRow: {
     flexDirection: 'row',
     alignItems: 'center',

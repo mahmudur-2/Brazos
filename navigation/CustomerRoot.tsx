@@ -14,7 +14,6 @@ import { BidDetailScreen } from '../screens/BidDetailScreen';
 import { ChatScreen } from '../screens/ChatScreen';
 import { CheckoutScreen } from '../screens/CheckoutScreen';
 import { ClientJobDetailScreen } from '../screens/ClientJobDetailScreen';
-import { CompareBidsScreen } from '../screens/CompareBidsScreen';
 import { CounterofferScreen } from '../screens/CounterofferScreen';
 import { HomeScreen } from '../screens/HomeScreen';
 import { JobConfirmedScreen } from '../screens/JobConfirmedScreen';
@@ -129,7 +128,6 @@ function CustomerHomeStackNavigator() {
       {/* E5: a notification's job opens here when the person is on Home (the feed), so Back returns
           to it; every screen the job leads to rides along (tests/crossTabNavigation.test.mjs). */}
       <CustomerHomeStack.Screen name="ClientJobDetail" component={ClientJobDetailScreen} getId={({ params }) => params?.job?.id} />
-      <CustomerHomeStack.Screen name="CompareBids" component={CompareBidsScreen} />
       <CustomerHomeStack.Screen name="BidDetail" component={BidDetailScreen} />
       <CustomerHomeStack.Screen name="Counteroffer" component={CounterofferScreen} />
       <CustomerHomeStack.Screen name="Checkout" component={CheckoutScreen} />

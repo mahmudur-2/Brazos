@@ -109,16 +109,12 @@ test('D0 · the success overlay renders opaque — no animated opacity, no trans
 test('D0 · the publish surface paints the palette green (the Lux mint), and so does the Melt bar\'s bubble', () => {
   const tokens = read('ui/tokens.ts');
   const emeraldDark = tokenValue(tokens, 'export const dark = {', 'emerald');
-  // 2026-09-26 (the refresh): Emerald Lux Glass moved the live-state green to the
-  // Lux mint; the operator froze the bar ("please dont touch the bottom nav bar"),
-  // so it keeps the green it was drawn in — lib/theme.ts NAV_BAR_DARK.
   // 2026-09-27 (the Lux remake, ruling 5): ONE mint, #4FC58C.
   assert.equal(
     emeraldDark,
     '#4FC58C',
     'the dark palette\'s live-state green is the one the whole flow paints'
   );
-  assert.match(read('lib/theme.ts'), /export const NAV_BAR_DARK = \{[\s\S]*?\n  emerald: '#5FAE81',/, 'the bar keeps its own green');
 
   // The publish surface takes its green from that token. 2026-09-28 (LUX-LIST-64
   // #42): the live page's tick draws itself in it (components/JobLivePage.tsx).
@@ -936,85 +932,6 @@ test('D22 · the notify line is on the screen because the schema actually backs 
 
   // The three links above all predate this card — it was written BECAUSE they
   // were verified, not alongside a new migration to make them true.
-});
-
-test('D23 · the mark is a bigger check on a filled disc, ringed, haloed and sparkled', () => {
-  // D1 (lean): the mark's two renderers (components/SuccessMark.tsx and its .motion120
-  // sibling) are deleted; the artwork module they shared stays, and so do its fences.
-  const shared = read('components/SuccessMark.shared.tsx');
-  const flatShared = flatten(shared);
-
-  // BIGGER THAN WHAT IT REPLACED. The template's glyph is a 44pt icon in an
-  // 88pt disc; both numbers are read from the template rather than restated.
-  const template = read('ui/templates/SuccessScreen.tsx');
-  const templateGlyph = Number(/size=\{(\d+)\} color=\{isDark \? colors\.emerald/.exec(template)?.[1]);
-  const templateDisc = Number(/glyph: \{\s*width: (\d+),/.exec(template)?.[1]);
-  const check = Number(/export const MARK_CHECK = (\d+);/.exec(shared)?.[1]);
-  const disc = Number(/export const MARK_DISC = (\d+);/.exec(shared)?.[1]);
-  assert.ok(templateGlyph > 0 && templateDisc > 0, 'the template must still declare its own mark');
-  assert.ok(check > templateGlyph, `the check grew: ${check} > ${templateGlyph}`);
-  assert.ok(disc > templateDisc, `the disc grew: ${disc} > ${templateDisc}`);
-
-  // A FILLED disc, in the one solid conversion fill, with the check on it.
-  // 2026-09-27 (the Lux remake, ruling 14): the check is TWO STROKES of the
-  // disc's ink that draw themselves, inside the MARK_CHECK box.
-  assert.match(flatShared, /disc: \{[^}]*backgroundColor: colors\.forest,/);
-  assert.match(flatShared, /export const CHECK_LEGS = \[ \{ key: 'short',[^\]]*\{ key: 'long',/);
-  assert.match(flatShared, /stroke: \{ position: 'absolute', borderRadius: CHECK_STROKE \/ 2, backgroundColor: colors\.onForest, \}/);
-
-  // CONCENTRIC RING BORDERS behind it — borders, not fills, and two of them
-  // stepping outward.
-  assert.match(flatShared, /export const MARK_RINGS = \[(\d+), (\d+)\] as const;/);
-  const rings = /MARK_RINGS = \[(\d+), (\d+)\]/.exec(flatShared);
-  assert.ok(rings, 'the ring diameters must stay readable constants');
-  assert.ok(
-    Number(rings[1]) > disc && Number(rings[2]) > Number(rings[1]),
-    'the rings step outward from the disc'
-  );
-  const ring = /ring: \{([^}]*)\}/.exec(flatShared);
-  assert.ok(ring, 'the ring must keep a flat style');
-  assert.match(ring[1], /borderWidth: 1,/);
-  assert.doesNotMatch(ring[1], /backgroundColor/, 'a ring is line-work, never a fill');
-
-  // A SHADOW HALO, from the token shape rather than a hand-rolled shadow.
-  assert.match(flatShared, /discGlow: glow\.halo\(withAlpha\(colors\.emerald, 0\.55\)\)/);
-
-  // SPARKLES, from the icon set that is already installed.
-  assert.match(flatShared, /export const MARK_SPARKLES = \[/);
-  assert.ok(
-    (flatShared.match(/\{ key: '/g) ?? []).length >= 3,
-    'a few sparkles, not one'
-  );
-
-  // L1 — FLAT FILLS ONLY. No gradient, blur or SVG in the artwork module.
-  for (const path of [
-    'components/SuccessMark.shared.tsx',
-  ]) {
-    const source = stripComments(read(path));
-    for (const banned of ['Gradient', 'BlurView', 'react-native-svg', '<Svg']) {
-      assert.ok(!source.includes(banned), `${path} must not reach for ${banned}`);
-    }
-    // L2 — and no raw colour literals either.
-    assert.equal(source.match(/#[0-9a-fA-F]{3,8}\b/), null, `${path}: a raw hex crept in`);
-    assert.equal(source.match(/rgba?\(/), null, `${path}: a raw rgba() crept in`);
-
-    // L4 — no node carries a shadow AND a clip: on iOS overflow:'hidden' sets
-    // masksToBounds and takes the halo off the same layer.
-    for (const match of source.matchAll(/\w+: \{([^}]*)\}/g)) {
-      const body = match[1];
-      const clips = /overflow: 'hidden'/.test(body);
-      const shadowed = /shadow|elevation|glow\.halo/.test(body);
-      assert.ok(!(clips && shadowed), `${path}: a node carries both a clip and a shadow`);
-    }
-  }
-});
-
-test('D24 · the mark\'s entrance length is about a second', () => {
-  const flat = flatten(read('components/SuccessMark.shared.tsx'));
-
-  // Roughly a second.
-  const ms = Number(/export const MARK_ENTRANCE_MS = (\d+);/.exec(flat)?.[1]);
-  assert.ok(ms >= 700 && ms <= 1300, `the entrance is about a second, saw ${ms}ms`);
 });
 
 test('D26 · the live page draws the shared check, and a caller mark replaces the template glyph', () => {

@@ -206,7 +206,7 @@ const pages = {
         `<p>In a conversation, open the menu and choose <b>Report</b> or <b>Block</b>. On a Worker's profile, tap <b>Report this profile</b>. Reports are reviewed by Brazos.</p>` +
         `<p>When you block someone, their posts, profile and reviews no longer appear to you, and they cannot message you or bid on your jobs.</p>`) +
       step('03', 'payments', 'Payments and refunds',
-        `<p>Your payment is held until you approve the finished work. It is not insurance. If something is wrong, tap <b>Report an issue</b> on the job instead of approving: the payment stays held while Brazos reviews it.</p>` +
+        `<p>Your payment is held until the finished work is approved. It is not insurance. If something is wrong, tap <b>Report an issue</b> on the job instead of approving: the payment stays held while Brazos reviews it.</p>` +
         `<p>Refunds go back to the card that paid, usually within 5 to 10 business days.</p>`) +
       step('04', 'delete', 'Delete your account',
         `<p>In the app: <b>Profile &rarr; Account &amp; safety &rarr; Delete account</b>. You cannot delete it while a job or a payment is still in progress; the app lists what is outstanding.</p>` +

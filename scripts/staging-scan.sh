@@ -4,11 +4,8 @@
 # for the Production button (.github/workflows/production.yml).
 #
 # THE PRODUCTION BUTTON RUNS THE SAME SCAN. It reads the same table, calls the
-# same modes and gets the same flags. One difference is decided outside this
-# file, in scripts/production-deploy.mjs: when --applied-count says the
-# production database holds no migration at all, nothing can break there, so a
-# flagged file is listed and applied anyway. Once anything is applied, a flag
-# stops production exactly as it stops staging.
+# same modes and gets the same flags, and a flag stops production exactly as it
+# stops staging (scripts/production-deploy.mjs), on an empty database too.
 #
 # WHY THIS IS A SCRIPT AND NOT INLINE YAML. The scan is proven by EXECUTING it
 # against fixture files before it ships, and a proof is only a proof if it runs
@@ -93,7 +90,8 @@ fi
 #            ever written there, so the caller can read it directly.
 #   stderr — every diagnostic, including the resolved list as a human reads it.
 #   exit 0 — the pending set was resolved; it may legitimately be empty.
-#   exit 1 — FATAL: an unreadable table, or a version with no matching file.
+#   exit 1 — FATAL: an unreadable table, a version with no matching file, or a
+#            local file the table does not list once as applied or pending.
 #   exit 2 — called wrongly (missing or unreadable input).
 #
 #   staging-scan.sh --applied-count <migration-list output file | ->
@@ -103,8 +101,8 @@ fi
 #            version this checkout has no file for). 0 means an empty database.
 #   exit 0 — counted.
 #   exit 1 — FATAL: the same unreadable-table rule as --pending-files. A table
-#            that cannot be read never answers 0, because 0 is the answer that
-#            lets a flagged file through on production.
+#            that cannot be read never answers 0: the plan shows the number to
+#            the owner and its code covers it.
 #   exit 2 — called wrongly (missing or unreadable input).
 # ---------------------------------------------------------------------------
 
@@ -149,6 +147,32 @@ load_table() {
     echo "${local_count} migration file(s) exist locally. The pinned CLI's output" >&2
     echo "format is not what this parse expects, and guessing what is pending is" >&2
     echo "exactly the mistake this gate exists to prevent. Raw output follows:" >&2
+    printf '%s\n' "$TABLE_RAW" >&2
+    exit 1
+  fi
+
+  # Every local file is in the table exactly once, as applied (its REMOTE cell
+  # holds the same version) or pending (its REMOTE cell is empty). A file the
+  # table skips is a file this scan never reads, yet `db push` would apply it.
+  # The table rows come first (marked R), then one line per local file (marked
+  # F: version and path), so every count is complete before a file is checked.
+  local files="" file name missing
+  for file in "$MIGRATIONS_DIR"/*.sql; do
+    [ -f "$file" ] || continue
+    name="${file##*/}"
+    files+="F|${name%%_*}|${file}"$'\n'
+  done
+  missing="$( { printf '%s\n' "$TABLE_ROWS" | sed 's/^/R|/'; printf '%s' "$files"; } | awk -F'|' '
+    $1 == "R" && NF >= 3 {
+      l = $2; r = $3
+      gsub(/[[:space:]]/, "", l)
+      gsub(/[[:space:]]/, "", r)
+      if (l ~ /^[0-9]+$/ && length(l) == 14 && (r == l || r == "")) n[l]++
+    }
+    $1 == "F" && n[$2] != 1 { print $3; exit }')"
+  if [ -n "$missing" ]; then
+    echo "FATAL: ${missing} is not in the migration table exactly once as applied or pending." >&2
+    echo "This scan cannot vouch for what would be applied, and will not guess. Raw output follows:" >&2
     printf '%s\n' "$TABLE_RAW" >&2
     exit 1
   fi

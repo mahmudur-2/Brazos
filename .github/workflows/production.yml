@@ -48,7 +48,7 @@ on:
   workflow_dispatch:
     inputs:
       allow_destructive:
-        description: 'Apply a migration the safety scan flagged, after you have read it. Not needed on the first run.'
+        description: 'Apply a migration the safety scan flagged, after you have read it.'
         type: boolean
         default: false
         required: false
@@ -249,7 +249,7 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
 
       # The same scan and the same pending set as staging (scripts/staging-scan.sh).
-      # On an empty database a flagged file is listed and does not stop the plan.
+      # A flagged file stops the plan unless allow_destructive is checked.
       - name: Plan and safety scan
         id: plan
         run: |

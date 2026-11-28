@@ -155,7 +155,7 @@ test('a successful delete signs out locally and can never surface an error', asy
 test('the deletion screen says what is kept, not only what is removed', async () => {
   const src = await read('screens/DeleteAccountScreen.tsx');
   assert.match(src, /Deleted user/);
-  assert.match(src, /tax and legal/i);
+  assert.match(src, /dispute and legal needs/i);
   assert.match(src, /Reviews you wrote and reviews you received stay/);
 });
 

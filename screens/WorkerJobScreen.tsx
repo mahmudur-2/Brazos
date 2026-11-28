@@ -25,6 +25,8 @@ import { CategoryGlyph } from '../components/CategoryGlyph';
 import * as ImagePicker from 'expo-image-picker';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
+import { EntranceView } from '../components/EntranceView';
+import { useEntered } from '../hooks/useEntrance';
 import { Chip } from '../components/Chip';
 import { LATE_CHOICES, isLateDay } from '../lib/runningLate';
 import { invalidateJobs } from '../lib/queryClient';
@@ -163,6 +165,8 @@ export function WorkerJobScreen() {
   const { params } = useRoute<RouteProp<MyJobsStackParamList, 'WorkerJob'>>();
   const { user } = useAuth();
   const { job, loading, error, refresh } = useJob(params.jobId);
+  // Look order 1.6: the cards arrive in reading order, once (hooks/useEntrance.ts useEntered).
+  const cardsEntered = useEntered(!!job);
 
   const [client, setClient] = useState<Profile | null>(null);
   // Uploaded completion photos, held as public URLs so the preview and the
@@ -736,10 +740,12 @@ export function WorkerJobScreen() {
               if (heldForReview) return 'This job’s payment is held until Brazos reviews it.';
               return 'This job was cancelled. Nothing is held for it.';
             }
+            // A2 (P8-16): a release from a dispute decision is Brazos's, not the customer's approval.
+            const approvedBy = payment.release_reason === 'dispute_resolved' ? 'Brazos decided the report' : `${clientName} approved the finished work`;
             if (isReleased(payment)) {
               return payment.release_reason === 'auto_approved'
                 ? 'Released automatically with no response from the customer.'
-                : `${clientName} approved the finished work and the payment was released.`;
+                : `${approvedBy} and the payment was released.`;
             }
             if (lifecycle === 'disputed') {
               // Codex R12-A1: a refund of it failed: withdrawing or resolving the report sends no payout.
@@ -755,18 +761,18 @@ export function WorkerJobScreen() {
             if (isPayoutOnItsWay(payment) && waitingOnSetup) {
               return payment.release_reason === 'auto_approved'
                 ? `Approved automatically with no response from ${clientName}. ${PAYOUT_SETUP_NOTICE}`
-                : `${clientName} approved the finished work. ${PAYOUT_SETUP_NOTICE}`;
+                : `${approvedBy}. ${PAYOUT_SETUP_NOTICE}`;
             }
             if (isPayoutOnItsWay(payment)) {
               return payment.release_reason === 'auto_approved'
                 ? `Approved automatically with no response from ${clientName}. Your payout is on its way and shows as released when the transfer lands.`
-                : `${clientName} approved the finished work. Your payout is on its way and shows as released when the transfer lands.`;
+                : `${approvedBy}. Your payout is on its way and shows as released when the transfer lands.`;
             }
             // Codex R7-A3: approved, but a refund of it failed or was arranged another way: the approval alone.
             if (isReleaseRequested(payment)) {
               return payment.release_reason === 'auto_approved'
                 ? `Approved automatically with no response from ${clientName}.`
-                : `${clientName} approved the finished work.`;
+                : `${approvedBy}.`;
             }
             if (lifecycle === 'awaiting_approval') {
               // Codex R11-A2: a refund of it failed: neither approval nor the clock sends the payout.
@@ -870,53 +876,55 @@ export function WorkerJobScreen() {
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
         >
-          <Card>
-            <View style={styles.jobHeader}>
-              {/* Master 6: a sage squircle behind a gold hairline, glyph in
-                  gold; light keeps the per-category accent pair. */}
-              <View
-                style={[
-                  styles.iconCircle,
-                  { width: iconCircleSize, height: iconCircleSize },
-                  // G2: a well in dark (never a lit tile inside the lit card); light keeps the category colour.
-                  isDark
-                    ? wellStyle(colors, isDark)
-                    : { backgroundColor: categoryAccent(job.category).bg },
-                ]}
-              >
-                <CategoryGlyph
-                  name={JOB_CATEGORY_ICONS[job.category] ?? 'ellipsis-horizontal'}
-                  size={22}
-                  color={isDark ? colors.gold : categoryAccent(job.category).icon}
-                  filled
-                  bare
-                />
+          <EntranceView index={0} skip={cardsEntered}>
+            <Card>
+              <View style={styles.jobHeader}>
+                {/* Master 6: a sage squircle behind a gold hairline, glyph in
+                    gold; light keeps the per-category accent pair. */}
+                <View
+                  style={[
+                    styles.iconCircle,
+                    { width: iconCircleSize, height: iconCircleSize },
+                    // G2: a well in dark (never a lit tile inside the lit card); light keeps the category colour.
+                    isDark
+                      ? wellStyle(colors, isDark)
+                      : { backgroundColor: categoryAccent(job.category).bg },
+                  ]}
+                >
+                  <CategoryGlyph
+                    name={JOB_CATEGORY_ICONS[job.category] ?? 'ellipsis-horizontal'}
+                    size={22}
+                    color={isDark ? colors.emerald : categoryAccent(job.category).icon}
+                    filled={!isDark}
+                    bare
+                  />
+                </View>
+                {/* G2: the status pill sits on its own line above the title in every state, so a long
+                    pill ("Awaiting payment") never squeezes the title or the place line. */}
+                <View style={styles.jobHeaderText}>
+                  <StatusBadge status={job.status} label={lifecycle ? jobPillLabel(lifecycle, payment?.status) : undefined} />
+                  <Text style={styles.jobTitle} numberOfLines={2}>
+                    {job.title}
+                  </Text>
+                  <Text style={styles.jobMeta}>
+                    {JOB_CATEGORY_LABELS[job.category] ?? job.category}
+                    {job.location ? ` · ${job.location}` : ''}
+                  </Text>
+                </View>
               </View>
-              {/* G2: the status pill sits on its own line above the title in every state, so a long
-                  pill ("Awaiting payment") never squeezes the title or the place line. */}
-              <View style={styles.jobHeaderText}>
-                <StatusBadge status={job.status} label={lifecycle ? jobPillLabel(lifecycle, payment?.status) : undefined} />
-                <Text style={styles.jobTitle} numberOfLines={2}>
-                  {job.title}
+              <View style={styles.jobFooter}>
+                <Text style={styles.amount}>
+                  {formatBudget(job.final_amount_cents ?? job.budget_cents)}
                 </Text>
-                <Text style={styles.jobMeta}>
-                  {JOB_CATEGORY_LABELS[job.category] ?? job.category}
-                  {job.location ? ` · ${job.location}` : ''}
-                </Text>
+                <Text style={styles.muted}>for {clientName}</Text>
               </View>
-            </View>
-            <View style={styles.jobFooter}>
-              <Text style={styles.amount}>
-                {formatBudget(job.final_amount_cents ?? job.budget_cents)}
-              </Text>
-              <Text style={styles.muted}>for {clientName}</Text>
-            </View>
-            {series ? (
-              <View style={styles.repeatWrap}>
-                <RepeatNote series={series} perspective="worker" busy={droppingSeries} onEnd={() => void handleDropSeries()} />
-              </View>
-            ) : null}
-          </Card>
+              {series ? (
+                <View style={styles.repeatWrap}>
+                  <RepeatNote series={series} perspective="worker" busy={droppingSeries} onEnd={() => void handleDropSeries()} />
+                </View>
+              ) : null}
+            </Card>
+          </EntranceView>
 
           {live ? (
             <>
@@ -924,145 +932,149 @@ export function WorkerJobScreen() {
                   person, before anything else. The address opens directions;
                   the timeline behind the two declarations stays one tap away
                   on Route & arrival. */}
-              <Card style={styles.thereCard}>
-                <View style={styles.thereHead}>
-                  <Text style={[styles.stageEyebrow, isDark && styles.stageEyebrowDark]}>GETTING THERE</Text>
-                  {/* The client, one compact tap away beside the facts. */}
-                  <PressScale
-                    onPress={() => navigation.navigate('Chat', { jobId: job.id })}
-                    hitSlop={8}
-                    style={({ pressed }) => [styles.messagePill, pressed && styles.pressed]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Message ${clientName}`}
-                  >
-                    <Ionicons name="chatbubble-outline" size={15} color={colors.emerald} />
-                    <Text style={styles.messagePillText}>Message</Text>
-                  </PressScale>
-                </View>
-                {addressLine || job.location ? (
-                  <PressScale
-                    haptic={false}
-                    onPress={addressLine ? () => void openDirections(addressLine) : undefined}
-                    disabled={!addressLine}
-                    style={({ pressed }) => [styles.thereRow, pressed && styles.pressed]}
-                    accessibilityRole={addressLine ? 'button' : undefined}
-                    accessibilityLabel={addressLine ? `Directions to ${addressLine}` : undefined}
-                  >
-                    <Ionicons name="location-outline" size={20} color={colors.emerald} />
-                    <View style={styles.thereCopy}>
-                      <Text style={styles.thereText} selectable>
-                        {addressLine ?? job.location}
-                      </Text>
-                      <Text style={styles.thereCaption}>
-                        {addressLine
-                          ? 'Shared: you were hired.'
-                          : 'The customer hasn’t added an exact address — ask in chat.'}
-                      </Text>
-                    </View>
-                    {addressLine ? (
-                      <View style={styles.directions}>
-                        <Ionicons name="navigate-outline" size={16} color={colors.emerald} />
-                        <Text style={styles.directionsText}>Directions</Text>
-                      </View>
-                    ) : null}
-                  </PressScale>
-                ) : null}
-                {windowLabel ? (
-                  <View style={styles.thereRow}>
-                    <Ionicons name="time-outline" size={20} color={colors.emerald} />
-                    <View style={styles.thereCopy}>
-                      <Text style={styles.thereText}>{windowLabel}</Text>
-                      <Text style={styles.thereCaption}>The arrival window the customer asked for.</Text>
-                    </View>
+              <EntranceView index={1} skip={cardsEntered}>
+                <Card style={styles.thereCard}>
+                  <View style={styles.thereHead}>
+                    <Text style={[styles.stageEyebrow, isDark && styles.stageEyebrowDark]}>GETTING THERE</Text>
+                    {/* The client, one compact tap away beside the facts. */}
+                    <PressScale
+                      onPress={() => navigation.navigate('Chat', { jobId: job.id })}
+                      hitSlop={8}
+                      style={({ pressed }) => [styles.messagePill, pressed && styles.pressed]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Message ${clientName}`}
+                    >
+                      <Ionicons name="chatbubble-outline" size={15} color={colors.emerald} />
+                      <Text style={styles.messagePillText}>Message</Text>
+                    </PressScale>
                   </View>
-                ) : null}
-              </Card>
+                  {addressLine || job.location ? (
+                    <PressScale
+                      haptic={false}
+                      onPress={addressLine ? () => void openDirections(addressLine) : undefined}
+                      disabled={!addressLine}
+                      style={({ pressed }) => [styles.thereRow, pressed && styles.pressed]}
+                      accessibilityRole={addressLine ? 'button' : undefined}
+                      accessibilityLabel={addressLine ? `Directions to ${addressLine}` : undefined}
+                    >
+                      <Ionicons name="location-outline" size={20} color={colors.emerald} />
+                      <View style={styles.thereCopy}>
+                        <Text style={styles.thereText} selectable>
+                          {addressLine ?? job.location}
+                        </Text>
+                        <Text style={styles.thereCaption}>
+                          {addressLine
+                            ? 'Shared: you were hired.'
+                            : 'The customer hasn’t added an exact address — ask in chat.'}
+                        </Text>
+                      </View>
+                      {addressLine ? (
+                        <View style={styles.directions}>
+                          <Ionicons name="navigate-outline" size={16} color={colors.emerald} />
+                          <Text style={styles.directionsText}>Directions</Text>
+                        </View>
+                      ) : null}
+                    </PressScale>
+                  ) : null}
+                  {windowLabel ? (
+                    <View style={styles.thereRow}>
+                      <Ionicons name="time-outline" size={20} color={colors.emerald} />
+                      <View style={styles.thereCopy}>
+                        <Text style={styles.thereText}>{windowLabel}</Text>
+                        <Text style={styles.thereCaption}>The arrival window the customer asked for.</Text>
+                      </View>
+                    </View>
+                  ) : null}
+                </Card>
+              </EntranceView>
 
               {/* M-3 — ONE STAGE BLOCK. The two cards ("Route & arrival" and
                   "Ready to start?") are one stepper whose next step is the
                   pinned button below. */}
-              <Card style={styles.stageCard}>
-                {/* F20: the head is a heading. Route & arrival repeated this screen, so it is gone. */}
-                <View style={styles.stageHead} accessibilityRole="header">
-                  <View style={styles.thereCopy}>
-                    <Text style={[styles.stageEyebrow, isDark && styles.stageEyebrowDark, styles.eyebrowGold]}>YOUR PROGRESS</Text>
-                    <Text style={styles.stageTitle}>{lifecycle ? titleCase(JOB_LIFECYCLE_LABELS[lifecycle]) : ''}</Text>
-                  </View>
-                </View>
-                <View style={styles.stepper}>
-                  {STAGES.map((label, index) => {
-                    const done = track >= index + 1;
-                    const current = track === index;
-                    return (
-                      <View key={label} style={styles.stepperItem}>
-                        <View style={styles.stepperTrack}>
-                          {/* 2026-09-27 (the Lux remake, ruling 14): the done fill of each
-                              connector and dot crossfades in on the native driver
-                              (`stageFills`) rather than snapping. */}
-                          <View style={[styles.stepperLine, index === 0 && styles.stepperLineHidden]}>
-                            <Animated.View style={[styles.stepperLineFill, { opacity: stageFills[index] }]} />
-                          </View>
-                          <View style={[styles.stepperDot, done && styles.stepperDotDone, current && styles.stepperDotCurrent]}>
-                            <Animated.View style={[styles.stepperDotFill, { opacity: stageFills[index] }]} />
-                            {done ? <Ionicons name="checkmark" size={12} color={colors.onPrimary} /> : null}
-                          </View>
-                          <View style={[styles.stepperLine, index === STAGES.length - 1 && styles.stepperLineHidden]}>
-                            <Animated.View
-                              style={[styles.stepperLineFill, { opacity: stageFills[Math.min(index + 1, STAGES.length - 1)] }]}
-                            />
-                          </View>
-                        </View>
-                        <Text style={[styles.stepperLabel, (done || current) && styles.stepperLabelOn]} numberOfLines={1}>
-                          {titleCase(label)}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
-                {/* 2026-09-30 (idea 5): before arriving, three chips say how late — one tap tells the
-                    customer and moves the arrival time; the words then say they were told. */}
-                {beforeArrival && isLateDay(job.scheduled_date, new Date(serverNowMs())) ? (
-                  <View style={styles.lateBlock}>
-                    <Text style={[styles.lateLabel, job.late_minutes != null && styles.lateLabelTold]} numberOfLines={1}>
-                      {job.late_minutes != null ? `${clientFirstName} was told ✓` : 'Running late?'}
-                    </Text>
-                    <View style={styles.lateRow}>
-                    {LATE_CHOICES.map((minutes) => (
-                      <Chip
-                        key={minutes}
-                        label={`${minutes} min`}
-                        variant="filter"
-                        // The Fable review: chosen the moment it is tapped (the reply only confirms it),
-                        // in the same size as every other one-tap answer in the app.
-                        selected={(reportingLate ?? job.late_minutes) === minutes}
-                        onPress={() => void handleLate(minutes)}
-                        accessibilityLabel={`Running ${minutes} minutes late`}
-                        accessibilityHint={`Tells ${clientName} and moves your arrival time`}
-                      />
-                    ))}
+              <EntranceView index={2} skip={cardsEntered}>
+                <Card style={styles.stageCard}>
+                  {/* F20: the head is a heading. Route & arrival repeated this screen, so it is gone. */}
+                  <View style={styles.stageHead} accessibilityRole="header">
+                    <View style={styles.thereCopy}>
+                      <Text style={[styles.stageEyebrow, isDark && styles.stageEyebrowDark, styles.eyebrowGold]}>YOUR PROGRESS</Text>
+                      <Text style={styles.stageTitle}>{lifecycle ? titleCase(JOB_LIFECYCLE_LABELS[lifecycle]) : ''}</Text>
                     </View>
                   </View>
-                ) : null}
-                <Text style={styles.stageNote}>
-                  {awaitingProtection
-                    ? `Waiting for ${clientName} to protect the payment. If it isn’t protected within 24 hours of the hire, the job is closed. Until it’s held, sort out the details in chat.`
-                    : `Each tap tells ${clientName} where things stand — nothing tracks your location.`}
-                </Text>
-                {/* G2 RESTRUCTURE: the optional shortcut sits with the stages it skips, so the
-                    floating next step stands alone at the foot. */}
-                {canSkipToStart ? (
-                  <PressScale
-                    onPress={handleStart}
-                    disabled={working || marking !== null}
-                    hitSlop={8}
-                    style={({ pressed }) => [styles.skipLink, pressed && styles.pressed]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Already There? Start the Job"
-                  >
-                    <Text style={styles.skipLinkText}>Already There? Start the Job</Text>
-                  </PressScale>
-                ) : null}
-              </Card>
+                  <View style={styles.stepper}>
+                    {STAGES.map((label, index) => {
+                      const done = track >= index + 1;
+                      const current = track === index;
+                      return (
+                        <View key={label} style={styles.stepperItem}>
+                          <View style={styles.stepperTrack}>
+                            {/* 2026-09-27 (the Lux remake, ruling 14): the done fill of each
+                                connector and dot crossfades in on the native driver
+                                (`stageFills`) rather than snapping. */}
+                            <View style={[styles.stepperLine, index === 0 && styles.stepperLineHidden]}>
+                              <Animated.View style={[styles.stepperLineFill, { opacity: stageFills[index] }]} />
+                            </View>
+                            <View style={[styles.stepperDot, done && styles.stepperDotDone, current && styles.stepperDotCurrent]}>
+                              <Animated.View style={[styles.stepperDotFill, { opacity: stageFills[index] }]} />
+                              {done ? <Ionicons name="checkmark" size={12} color={colors.onPrimary} /> : null}
+                            </View>
+                            <View style={[styles.stepperLine, index === STAGES.length - 1 && styles.stepperLineHidden]}>
+                              <Animated.View
+                                style={[styles.stepperLineFill, { opacity: stageFills[Math.min(index + 1, STAGES.length - 1)] }]}
+                              />
+                            </View>
+                          </View>
+                          <Text style={[styles.stepperLabel, (done || current) && styles.stepperLabelOn]} numberOfLines={1}>
+                            {titleCase(label)}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                  {/* 2026-09-30 (idea 5): before arriving, three chips say how late — one tap tells the
+                      customer and moves the arrival time; the words then say they were told. */}
+                  {beforeArrival && isLateDay(job.scheduled_date, new Date(serverNowMs())) ? (
+                    <View style={styles.lateBlock}>
+                      <Text style={[styles.lateLabel, job.late_minutes != null && styles.lateLabelTold]} numberOfLines={1}>
+                        {job.late_minutes != null ? `${clientFirstName} was told ✓` : 'Running late?'}
+                      </Text>
+                      <View style={styles.lateRow}>
+                      {LATE_CHOICES.map((minutes) => (
+                        <Chip
+                          key={minutes}
+                          label={`${minutes} min`}
+                          variant="filter"
+                          // The Fable review: chosen the moment it is tapped (the reply only confirms it),
+                          // in the same size as every other one-tap answer in the app.
+                          selected={(reportingLate ?? job.late_minutes) === minutes}
+                          onPress={() => void handleLate(minutes)}
+                          accessibilityLabel={`Running ${minutes} minutes late`}
+                          accessibilityHint={`Tells ${clientName} and moves your arrival time`}
+                        />
+                      ))}
+                      </View>
+                    </View>
+                  ) : null}
+                  <Text style={styles.stageNote}>
+                    {awaitingProtection
+                      ? `Waiting for ${clientName} to protect the payment. If it isn’t protected within 24 hours of the hire, the job is closed. Until it’s held, sort out the details in chat.`
+                      : `Each tap tells ${clientName} where things stand — nothing tracks your location.`}
+                  </Text>
+                  {/* G2 RESTRUCTURE: the optional shortcut sits with the stages it skips, so the
+                      floating next step stands alone at the foot. */}
+                  {canSkipToStart ? (
+                    <PressScale
+                      onPress={handleStart}
+                      disabled={working || marking !== null}
+                      hitSlop={8}
+                      style={({ pressed }) => [styles.skipLink, pressed && styles.pressed]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Already There? Start the Job"
+                    >
+                      <Text style={styles.skipLinkText}>Already There? Start the Job</Text>
+                    </PressScale>
+                  ) : null}
+                </Card>
+              </EntranceView>
 
               {/* A10 (2026-10-03): the nudge at the hire — before any payment row exists — so
                   the payout account is ready by the time the money is, instead of the customer
@@ -1206,9 +1218,11 @@ export function WorkerJobScreen() {
             </>
           ) : (
             <>
-              <Card>
-                <JobProgress status={job.status} />
-              </Card>
+              <EntranceView index={1} skip={cardsEntered}>
+                <Card>
+                  <JobProgress status={job.status} />
+                </Card>
+              </EntranceView>
 
               {paymentCard}
 
@@ -1659,9 +1673,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     ...textScale.body,
     color: colors.textMuted,
     marginTop: spacing.xs,
-  },
-  action: {
-    marginTop: spacing.lg,
   },
   photoPicker: {
     flexDirection: 'row',

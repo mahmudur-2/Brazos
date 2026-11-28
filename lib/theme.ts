@@ -449,31 +449,6 @@ export const fonts = {
 } as const;
 
 /**
- * 2026-09-26 (the refresh) — THE BOTTOM BAR KEEPS ITS OWN COLOURS. The operator:
- * "please dont touch the bottom nav bar... I like the current bottom nav bar".
- * The dark palette moved to Emerald Lux Glass; the bar reads THESE — the
- * palette it was drawn in — for every role it paints, so the refresh cannot
- * reach it. Light never moved, so light is the live palette itself.
- */
-export const NAV_BAR_DARK = {
-  background: '#02110D',
-  surface: '#0A1813',
-  emerald: '#5FAE81',
-  gold: '#D4A24C',
-  navInactive: '#7C8A80',
-  onForest: '#F1EDE1',
-  text: '#F1EDE1',
-  textMuted: '#93A096',
-  border: '#55482E',
-} as const;
-
-/** The palette the bottom bar paints with: the live one, with the bar's own
- *  frozen roles laid over it in dark. */
-export function navBarPalette<P extends ColorPalette>(palette: P, isDark: boolean): P {
-  return isDark ? { ...palette, ...NAV_BAR_DARK } : palette;
-}
-
-/**
  * 2026-09-27 (the Lux remake, ruling 2) — THE MAP AND THE FILTERS KEEP TODAY'S
  * COLOURS. "Map (worker and customer), the Filters sheet and its popups:
  * untouched … and their colours pinned to today's exact values". This is the
@@ -901,14 +876,6 @@ export function litCardStyle(isDark: boolean, kind: 'card' | 'tile' = 'card'): V
     borderColor: alpha(look.rim.color, look.rim.alpha),
     boxShadow: parts.join(', '),
   } as ViewStyle;
-}
-
-/**
- * 2026-09-29 (LUX-LIST-2 #7) — the lit card's own ground (its lower stop), for a ring that has to
- * read as the card behind it: Profile's overlapping faces cut into each other with it.
- */
-export function litCardGround(isDark: boolean): string {
-  return (isDark ? tokenLitCard.dark : tokenLitCard.light).bottom;
 }
 
 /**

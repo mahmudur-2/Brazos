@@ -80,6 +80,8 @@ export function useWorkerSkills(): {
     }
     publish({ loading: true, error: false });
     const { data, error } = await fetchWorkerServices(user.id);
+    // A3: an answer for an account signed out or switched away while this was in flight is not ours.
+    if (snapshot.userId !== user.id) return;
     if (error) publish({ loading: false, error: true });
     else publish({ userId: user.id, categories: data.map((s) => s.category), loading: false, error: false });
   }, [user]);

@@ -107,9 +107,6 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
   decision.
 - `begin_job_payment`, `begin_tip_payment` and `release_job_payment` return the payer's own full
   payment row, with the 20 internal columns the app's 26-column read hides (ledger N7).
-- The `PGRST202` fallbacks in `lib/profiles.ts` are dead code against the current schema (ledger N8).
-- Remove the DELETE listener in `hooks/useJobOwnerActions.ts` (an offer row is never removed while its
-  job exists; ledger N1).
 - Before Supabase removes the legacy keys on staging: set_drain_secrets(staging base, the new secret
   key) and confirm drain_probe_status is all 200. Ship an app build whose public key is the
   sb_publishable_ key.
@@ -120,7 +117,6 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
 - At the next Expo SDK upgrade: close the four dismissed Dependabot alerts (glob, minimatch,
   image-size, deepmerge). Their repairs need major versions that Expo SDK 54 cannot use; the packages
   run only on the build machine.
-- The screens BidDetail and CompareBids have no route that opens them: remove them or wire them.
 - The access lane's open review items (run ledger C14-06 to C14-08): one corrective migration file
   whose recipe is in the run ledger, and two proofs that can be fooled and need a stronger form.
 - Captions of sets that mix photos and a video: check the wording (found in a picture read).
@@ -129,7 +125,6 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
 - Remove old rows from `admin_attention_seen` (the table only grows).
 - Pay the worker of a cancelled job by an admin decision in the app (today: refund only; the worker
   side is a developer step).
-- Remove the unused Button size 64 and the unused `buttonVariants`.
 - App buttons for the admin lines that are developer steps today: `transfer_reversed` (job transfers;
   tips apart), `tip_payee_gone` (refund a tip whose worker is gone), `refund_failed` and
   `refund_failed_several` (mark a failed refund done).

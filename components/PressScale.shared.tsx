@@ -27,8 +27,12 @@
  * The wrapper keeps the slop: it is harmless, and tests/smoothPass and tests/touchTargets pin the
  * shape so the two views never disagree.
  */
-import { StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import type { Ref } from 'react';
+import { StyleSheet, type PressableProps, type StyleProp, type View, type ViewStyle } from 'react-native';
 import type { PressHaptic } from '../hooks/usePressFeedback';
+
+/** The one press dim: a control dims to this while the finger is down (PressScale `dim`). */
+export const PRESS_DIM = 0.85;
 
 export type PressScaleProps = PressableProps & {
   /**
@@ -55,6 +59,8 @@ export type PressScaleProps = PressableProps & {
    * gives it the row's height. Only inside a row: in a column the Pressable would shrink to its text.
    */
   fill?: boolean | 'height';
+  /** Look order 2.2: the Pressable's own view (React 19 passes `ref` as a prop; `...rest` carries it), for a caller that measures it. */
+  ref?: Ref<View>;
 };
 
 /** The keys that place a box among its siblings — the wrapper's, never the Pressable's. */

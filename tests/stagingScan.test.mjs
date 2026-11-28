@@ -185,7 +185,51 @@ test('--applied-count counts the versions the database holds', () => {
   assert.equal(count([['20260101000000', ''], ['20260102000000', '']]), '0', 'an empty database holds nothing');
   assert.equal(count([['20260101000000', '20260101000000'], ['20260102000000', '']]), '1');
   // A version the database holds but this checkout lacks still counts as applied.
-  assert.equal(count([['', '20251231000000'], ['20260101000000', '20260101000000']]), '2');
+  assert.equal(count([['', '20251231000000'], ['20260101000000', '20260101000000'], ['20260102000000', '']]), '2');
+});
+
+// The pinned CLI's real table, as staging run 44046342186 printed it (102 files, the last two pending).
+const REAL = readFileSync(join(ROOT, 'tests', 'fixtures', 'staging-migration-list-44046342186.txt'), 'utf8').replace(/\r\n/g, '\n');
+const REAL_VERSIONS = [...REAL.matchAll(/^ {3}`(\d{14})`/gm)].map((m) => m[1]);
+
+/** staging-scan.sh in a folder holding one empty migration file per version. */
+function scanVersions(versions, args, input) {
+  const dir = mkdtempSync(join(tmpdir(), 'brazos-scan-'));
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  for (const v of versions) writeFileSync(join(dir, 'supabase', 'migrations', `${v}_f.sql`), '');
+  try {
+    return spawnSync('bash', [SCAN, ...args], { cwd: dir, input, encoding: 'utf8' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('the real table of staging run 44046342186 resolves its two pending files and counts 100 applied', () => {
+  assert.equal(REAL_VERSIONS.length, 102);
+  const pending = scanVersions(REAL_VERSIONS, ['--pending-files', '-'], REAL);
+  assert.equal(pending.status, 0, pending.stderr);
+  assert.deepEqual(pending.stdout.trim().split('\n'), ['20261116415000', '20261116420000'].map((v) => `supabase/migrations/${v}_f.sql`));
+  const applied = scanVersions(REAL_VERSIONS, ['--applied-count', '-'], REAL);
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.equal(applied.stdout.trim(), '100');
+});
+
+test('a local file the table does not list once as applied or pending is FATAL in both modes', () => {
+  const extra = REAL_VERSIONS.concat('20261117000000');
+  const missingRow = REAL.replace(/^ {3}`20261116300000`.*\n/m, '');
+  const otherRemote = REAL.replace('`20261116300000` | `20261116300000`', '`20261116300000` | `20261116300001`');
+  for (const [label, versions, input, named] of [
+    ['a file the table never lists', extra, REAL, '20261117000000'],
+    ['a row missing from the table', REAL_VERSIONS, missingRow, '20261116300000'],
+    ['a row with another remote version', REAL_VERSIONS, otherRemote, '20261116300000'],
+  ]) {
+    for (const mode of ['--pending-files', '--applied-count']) {
+      const r = scanVersions(versions, [mode, '-'], input);
+      assert.equal(r.status, 1, `${label} ${mode}: ${r.stdout}`);
+      assert.equal(r.stdout, '', `${label} ${mode}: a FATAL prints nothing on stdout`);
+      assert.match(r.stderr, new RegExp(`FATAL: supabase/migrations/${named}_f\\.sql is not in the migration table exactly once as applied or pending`), label);
+    }
+  }
 });
 
 test('--applied-count refuses a table it cannot read rather than answer 0', () => {

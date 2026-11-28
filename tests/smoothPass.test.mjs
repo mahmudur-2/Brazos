@@ -227,8 +227,25 @@ test('[static] F12: the most-pressed controls sink on the one press spring, the 
     'screens/ServicesPricingScreen.tsx': /<PressScale\s+style=\{\[styles\.addButton/,
     'screens/MapScreen.tsx': /<PressScale\s+onPress=\{toggleToday\}/,
     'screens/ClientJobDetailScreen.tsx': /<PressScale\s+style=\{\(\{ pressed \}\) => \[\s*styles\.workerRow/,
+    // Look order 2.1 (2026-11-28): the empty-state button and the sheet's words sink on the one press.
+    'ui/primitives/EmptyState.tsx': /<PressScale\s+dim=\{PRESS_DIM\}\s+onPress=\{onAction\}/,
+    'ui/primitives/SheetHeader.tsx': /<PressScale\s+dim=\{PRESS_DIM\}\s+onPress=\{onCancel\}[\s\S]*?<PressScale\s+dim=\{PRESS_DIM\}\s+onPress=\{onDismiss\}/,
+    // Look order 2.2 (2026-11-28): the notification rows and Chat's header dots.
+    'screens/NotificationsScreen.tsx': /<PressScale\s+haptic=\{false\}\s+dim=\{PRESS_DIM\}\s+key=\{entry\.key\}/,
+    'screens/ChatScreen.tsx': /<PressScale\s+dim=\{PRESS_DIM\}\s+onPress=\{\(\) => toggleMenu\('header'\)\}/,
   };
+  // Look order 2.2: the rows and links of the most opened screens dim on the one number, no local opacity.
+  for (const path of ['screens/ProfileScreen.tsx', 'screens/NotificationsScreen.tsx', 'components/ConversationRow.tsx', 'screens/ChatScreen.tsx']) {
+    const source = strip(read(path));
+    assert.doesNotMatch(source, /Pressed: \{\s*opacity: 0\./, `${path} keeps a local pressed opacity`);
+    assert.match(source, /dim=\{PRESS_DIM\}/, `${path} dims on the one number`);
+  }
   for (const [path, wear] of Object.entries(WEARERS)) assert.match(strip(read(path)), wear, `${path} wears the shared press`);
+  // Look order 2.1: one press number, in one place.
+  assert.match(shared, /export const PRESS_DIM = 0\.85;/);
+  assert.match(strip(read('components/Button.tsx')), /import \{ PRESS_DIM \} from '\.\/PressScale\.shared';/);
+  assert.doesNotMatch(strip(read('components/Button.tsx')), /const PRESS_DIM =/);
+  assert.doesNotMatch(strip(read('ui/primitives/EmptyState.tsx')), /actionPressed/);
   // The static snaps the spring replaced are gone.
   assert.doesNotMatch(strip(read('components/ScreenHeader.tsx')), /pressed: \{ transform: \[\{ scale: 0\.96 \}\] \}/);
   assert.doesNotMatch(strip(read('components/PostJobBar.tsx')), /transform: \[\{ scale: 0\.98 \}\]/);
@@ -295,6 +312,11 @@ test('[static] F12: a list\'s first rows cascade in once, and never replay', () 
     'screens/CellJobsScreen.tsx': /<EntranceView index=\{entranceSlot\(index\)\} skip=\{jobsEntered\}>\s*<BrowseJobCard/,
     'screens/WorkerHomeScreen.tsx': /<EntranceView key=\{job\.id\} index=\{entranceSlot\(index\)\} skip=\{jobsEntered\}>\s*<WorkerJobCard/,
     'screens/MyJobsHubScreen.tsx': /<EntranceView index=\{3\} skip=\{hubEntered\}>/,
+    // Look order 1.4 (2026-11-28): the customer's bids cascade in, once.
+    'screens/ClientJobDetailScreen.tsx': /<EntranceView key=\{bid\.id\} index=\{entranceSlot\(index\)\} skip=\{bidsEntered\}>\s*<OfferCard/,
+    // Look order 1.6 (2026-11-28): the worker's job cards arrive in reading order, once.
+    'screens/WorkerJobScreen.tsx':
+      /<EntranceView index=\{0\} skip=\{cardsEntered\}>\s*<Card>\s*<View style=\{styles\.jobHeader\}>[\s\S]*?<EntranceView index=\{1\} skip=\{cardsEntered\}>\s*<Card style=\{styles\.thereCard\}>[\s\S]*?<EntranceView index=\{2\} skip=\{cardsEntered\}>\s*<Card style=\{styles\.stageCard\}>[\s\S]*?<EntranceView index=\{1\} skip=\{cardsEntered\}>\s*<Card>\s*<JobProgress/,
   };
   for (const [path, wear] of Object.entries(LISTS)) {
     const source = strip(read(path));
@@ -303,6 +325,18 @@ test('[static] F12: a list\'s first rows cascade in once, and never replay', () 
   }
   // Never in Chat: a conversation's messages are not an entrance.
   assert.doesNotMatch(strip(read('screens/ChatScreen.tsx')), /<EntranceView/);
+});
+
+test('[static] look 2.3: Profile and Edit Profile arrive with the entrance on a switch, never on the first mount, with the same gap', () => {
+  const profile = strip(read('screens/ProfileScreen.tsx'));
+  assert.match(profile, /const contentShown = useEntered\(!loading\);/);
+  // One entrance around the scroll content, re-mounted by the switch; it carries the content gap.
+  assert.match(
+    profile,
+    /contentContainerStyle=\{\[styles\.content, \{ paddingBottom: navClearance \}\]\}[\s\S]*?>\s*<EntranceView key=\{isEditing \? 'edit' : 'hub'\} skip=\{!contentShown\} style=\{\{ gap: contentGap \}\}>/
+  );
+  assert.equal(profile.match(/<EntranceView\b/g)?.length, 1);
+  assert.match(profile, /<\/EntranceView>\s*<\/ScrollView>/);
 });
 
 test('[executed] F12: a fade to or from nothing keeps its hue (clearAlpha)', async () => {

@@ -143,12 +143,15 @@ assert.ok(start > 0 && end > start, 'the two functions');
 const source = screen.slice(start, end).replace('async function deleteOnce(): Promise<boolean> {', 'async function deleteOnce() {');
 assert.doesNotMatch(source, /\): [A-Z]\w*</, 'no type left in the extracted functions');
 const NAMES = ['confirmAsync', 'deletingRef', 'setDeleting', 'fetchAccountDeletionBlockers', 'alertAsync', 'userMessage', 'paymentsMode', 'removeEverySavedCard',
-  'cardSweepMessage', 'deleteMyAccount', 'setConfirmText', 'loadBlockers', 'signOutLocally', 'navigation', 'SIGN_OUT_UNFINISHED_MESSAGE'];
+  'cardSweepMessage', 'deleteMyAccount', 'setConfirmText', 'loadBlockers', 'signOutLocally', 'navigation', 'SIGN_OUT_UNFINISHED_MESSAGE', 'deletionInProgress'];
 const build = new Function(...NAMES, `${source}\nreturn handleDelete;`);
 
 function run({ mode = 'stripe', gates = [], sweeps = [], confirms = [], realCards = false, deletes = [], reload = true } = {}) {
   const log = [];
   const alerts = [];
+  // A3: what the deletion flag said at each server step and at the sign-out.
+  const held = [];
+  const hold = (step) => held.push(`${step} ${deps.deletionInProgress.current}`);
   const deps = {
     confirmAsync: async (o) => {
       log.push(`confirm ${o.title} / ${o.confirmText}${o.title === 'Delete this account?' ? '' : ` / ${o.message}`}`);
@@ -158,6 +161,7 @@ function run({ mode = 'stripe', gates = [], sweeps = [], confirms = [], realCard
     setDeleting: (v) => log.push(`deleting ${v}`),
     fetchAccountDeletionBlockers: async () => {
       log.push('gate');
+      hold('gate');
       return { data: gates.shift() ?? [], error: null };
     },
     alertAsync: async (title, message) => (alerts.push(message), log.push(`alert ${title}`)),
@@ -165,22 +169,25 @@ function run({ mode = 'stripe', gates = [], sweeps = [], confirms = [], realCard
     paymentsMode: mode,
     removeEverySavedCard: async () => {
       log.push('cards');
+      hold('cards');
       // realCards: the real lib/paymentMethods.ts step, answered by provider().
       return realCards ? removeEverySavedCard() : sweeps.shift() ?? { error: null };
     },
     cardSweepMessage,
     deleteMyAccount: async () => {
       log.push('delete');
+      hold('delete');
       return deletes.shift() ?? { blocked: false, error: null };
     },
     setConfirmText: () => {},
     // TRUTH-R (R4): loadBlockers answers whether the list was read again.
     loadBlockers: async () => (log.push('reload list'), reload),
-    signOutLocally: async () => (log.push('sign out'), true),
+    signOutLocally: async () => (log.push('sign out'), hold('sign out'), true),
     navigation: { popToTop: () => log.push('popToTop') },
     SIGN_OUT_UNFINISHED_MESSAGE: '(sign-out unfinished)',
+    deletionInProgress: { current: false },
   };
-  return { handleDelete: build(...NAMES.map((n) => deps[n])), log, deps, alerts };
+  return { handleDelete: build(...NAMES.map((n) => deps[n])), log, deps, alerts, held };
 }
 const DELETED = ['delete', 'sign out', 'popToTop', 'alert Account deleted'];
 const LIST_DOWN = { error: { kind: 'list', message: 'Could not reach your cards right now.' } };
@@ -231,6 +238,25 @@ test('a failed card step keeps the account; Try Again runs again from the gate w
   ]);
   assert.ok(!r.log.includes('delete'), 'Cancel: the account stays');
   assert.equal(r.deps.deletingRef.current, false, 'and a later tap can start again');
+});
+
+test('A3: while a deletion runs it is marked on this phone, from the first server step to the sign-out, and unmarked after', async () => {
+  let r = run({ confirms: [true] });
+  await r.handleDelete();
+  assert.deepEqual(r.held, ['gate true', 'cards true', 'delete true', 'sign out true']);
+  assert.equal(r.deps.deletionInProgress.current, false, 'deleted: unmarked');
+
+  // A failed card step, then Try Again, then Cancel: marked while it runs, unmarked when it stops.
+  r = run({ confirms: [true, true, false], sweeps: [LIST_DOWN, LIST_DOWN] });
+  await r.handleDelete();
+  assert.deepEqual(r.held, ['gate true', 'cards true', 'gate true', 'cards true']);
+  assert.equal(r.deps.deletionInProgress.current, false, 'stopped: unmarked');
+
+  // Declined at the confirm: never marked.
+  r = run({ confirms: [false] });
+  await r.handleDelete();
+  assert.deepEqual(r.held, []);
+  assert.equal(r.deps.deletionInProgress.current, false);
 });
 
 test('B5: a failed card removal keeps the account (the real card step under the screen, end to end)', async () => {

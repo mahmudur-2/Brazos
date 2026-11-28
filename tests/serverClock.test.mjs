@@ -127,7 +127,7 @@ test('[static] the client\'s one fetch reads the server\'s clock inside the time
   assert.match(client, /global: \{ fetch: watchSuspension\(withRequestTimeout\(watchServerClock\(fetch\)\)\) \}/);
   assert.doesNotMatch(read('lib/serverClock.ts'), /^import /m, 'no imports: the tests run it as written');
   // Every booked-window check on a screen passes the server's time.
-  for (const file of ['screens/BidDetailScreen.tsx', 'screens/ClientJobDetailScreen.tsx', 'screens/CompareBidsScreen.tsx', 'screens/JobDetailScreen.tsx', 'components/OfferComposer.tsx']) {
+  for (const file of ['screens/BidDetailScreen.tsx', 'screens/ClientJobDetailScreen.tsx', 'screens/JobDetailScreen.tsx', 'components/OfferComposer.tsx']) {
     const src = read(file);
     assert.match(src, /import \{ serverNowMs \} from '\.\.\/lib\/serverClock';/, file);
     const calls = src.match(/jobWindowOver\(\{[^}]*\}[^)]*\)/g) ?? [];

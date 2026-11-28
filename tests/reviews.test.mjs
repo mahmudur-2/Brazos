@@ -39,10 +39,10 @@ test('phase54 states the full review rule as defense in depth', async () => {
 });
 
 test('the reliability signal is counted and honest', async () => {
-  const jobs = await read('lib/jobs.ts');
-  const statsBlock = jobs.slice(jobs.indexOf('fetchClientJobStats'));
-  assert.match(statsBlock, /eq\('status', 'cancelled'\)/);
-  assert.match(statsBlock, /count: 'exact'/);
+  // Counted on the server (phase58's client_job_stats), never estimated.
+  const stats = await read('lib/clientStats.ts');
+  assert.match(stats, /\.rpc\('client_job_stats', \{ p_client_id: clientId \}\)/);
+  assert.match(stats, /cancelled: Number\(row\.cancelled \?\? 0\)/);
 
   const detail = await read('screens/JobDetailScreen.tsx');
   assert.match(detail, /posterStats\.cancelled > 0/, 'cancelled renders only when non-zero');
@@ -50,5 +50,5 @@ test('the reliability signal is counted and honest', async () => {
 
 test('review ordering stays as Phase 6 left it', async () => {
   const reviewAndTip = await read('screens/ReviewAndTipScreen.tsx');
-  assert.match(reviewAndTip, /payment && !released/);
+  assert.match(reviewAndTip, /payment && isHeld\(payment\) && !releaseRequested/);
 });

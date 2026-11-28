@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
  *      client code inserts job-thread messages for a mere bidder.
  *   3. Quick replies are mode-specific through ModeContext, with one source
  *      of the template sets.
- *   4. Chat is registered wherever JobDetail is (the SubmitBid rule), so
+ *   4. Chat is registered wherever JobDetail is, so
  *      the own-bid entry can never hit an unregistered route.
  *   5. Nothing client-side creates direct_threads — the trigger owns that.
  *

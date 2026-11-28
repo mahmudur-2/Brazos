@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { PressScale } from '../components/PressScale';
+import { PRESS_DIM } from '../components/PressScale.shared';
 import { KeyboardAvoid } from '../components/KeyboardAvoid';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -25,6 +26,7 @@ import { Avatar } from '../components/Avatar';
 import { AvatarPressable } from '../components/AvatarPressable';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
+import { EntranceView } from '../components/EntranceView';
 import { CategoryAccordion } from '../components/CategoryAccordion';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PhotoViewer } from '../components/PhotoViewer';
@@ -32,6 +34,7 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { TextField } from '../components/TextField';
 import { useAuth } from '../hooks/useAuth';
+import { useEntered } from '../hooks/useEntrance';
 import { DropdownBody, DropdownChevron } from '../components/DropdownReveal';
 import { useProfile } from '../hooks/useProfile';
 import { useUnreadNotificationCount } from '../hooks/useUnreadNotificationCount';
@@ -61,6 +64,8 @@ import type {
   ProfileStackParamList,
 } from '../lib/navigation';
 import { SPINNER_STATE, ScreenStateView } from '../ui/templates/ScreenStates';
+import { runningAppVersion } from '../hooks/useUpdateStop';
+import { runningUpdateId, versionLine } from '../lib/versionLine';
 import { formatMonthYear } from '../lib/time';
 import {
   EYEBROW_TYPE,
@@ -78,6 +83,10 @@ import {
   textLine,
   touchSlop,
 } from '../lib/theme';
+
+// Look order 2.5: the hub's foot names the code this launch runs (lib/versionLine.ts).
+const appVersion = runningAppVersion();
+const VERSION_LINE = appVersion ? versionLine(appVersion, runningUpdateId()) : null;
 
 const LANGUAGE_OPTIONS = [
   { label: 'English', value: 'en' },
@@ -235,6 +244,9 @@ export function ProfileScreen() {
   const { params } = useRoute<RouteProp<ProfileStackParamList, 'ProfileMain'>>();
   const { user, logout } = useAuth();
   const { profile, loading, setProfile } = useProfile();
+  // Look order 2.3: the content is simply there when it first shows; a switch between the hub and
+  // Edit Profile re-mounts the one EntranceView below (its key), and that arrival enters.
+  const contentShown = useEntered(!loading);
   const { mode } = useMode();
 
   const [isEditing, setIsEditing] = useState(false);
@@ -465,7 +477,7 @@ export function ProfileScreen() {
     }
 
     setRemovingAvatar(true);
-    const { data, error } = await updateProfile(user.id, { avatar_url: null });
+    const { data, error } = await updateProfile({ avatar_url: null });
     setRemovingAvatar(false);
     setRemoveConfirmOpen(false);
 
@@ -549,7 +561,7 @@ export function ProfileScreen() {
       categories,
     };
 
-    const { data, error } = await updateProfile(user.id, patch);
+    const { data, error } = await updateProfile(patch);
 
     setSaving(false);
 
@@ -663,12 +675,12 @@ export function ProfileScreen() {
     return (
       <PressScale
         haptic={false}
+        dim={PRESS_DIM}
         key={row.label}
-        style={({ pressed }) => [
+        style={[
           styles.row,
           { minHeight: settingsRowHeight },
           divided && styles.rowDivider,
-          pressed && styles.rowPressed,
         ]}
         onPress={
           'route' in row
@@ -753,10 +765,11 @@ export function ProfileScreen() {
         // The edit form has text inputs: the shared keyboard-aware column (native-ui rule).
         <KeyboardAvoid style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
-          contentContainerStyle={[styles.content, { gap: contentGap, paddingBottom: navClearance }]}
+          contentContainerStyle={[styles.content, { paddingBottom: navClearance }]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          <EntranceView key={isEditing ? 'edit' : 'hub'} skip={!contentShown} style={{ gap: contentGap }}>
           {/* 2026-09-29 (LUX-LIST-2 #7) — YOU FIRST, THEN YOUR MODE. The card
               is who you are here: photo, name, the revealed rating (it opens
               the reviews) or "No reviews yet", and "View profile" — the whole
@@ -766,12 +779,12 @@ export function ProfileScreen() {
           {!isEditing ? (
             <View style={styles.topGroup}>
               <PressScale
+                dim={PRESS_DIM}
                 onPress={() => navigation.navigate('ProfileDetails')}
-                style={({ pressed }) => [
+                style={[
                   styles.identityCard,
                   litCardStyle(isDark),
                   { padding: hubCardPadding, borderRadius: radius.card },
-                  pressed && styles.rowPressed,
                 ]}
                 accessibilityRole="button"
                 accessibilityLabel="View your profile"
@@ -924,6 +937,7 @@ export function ProfileScreen() {
                 reviews worth reading even with no worker rating to show. */}
             {reviewTotal > 0 && user && (
               <PressScale
+                dim={PRESS_DIM}
                 onPress={() =>
                   navigation.navigate('ProfileReviews', {
                     userId: user.id,
@@ -934,7 +948,7 @@ export function ProfileScreen() {
                 hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
                 accessibilityRole="button"
                 accessibilityLabel={`See all ${reviewTotal} reviews about you`}
-                style={({ pressed }) => [styles.reviewsLink, pressed && styles.reviewsLinkPressed]}
+                style={styles.reviewsLink}
               >
                 <Text style={styles.reviewsLinkText}>
                   See {reviewTotal === 1 ? 'your review' : 'all your reviews'}
@@ -1041,7 +1055,8 @@ export function ProfileScreen() {
                     <View key={row.label}>
                       <PressScale
                         haptic={false}
-                        style={({ pressed }) => [styles.row, { minHeight: settingsRowHeight }, pressed && styles.rowPressed]}
+                        dim={PRESS_DIM}
+                        style={[styles.row, { minHeight: settingsRowHeight }]}
                         onPress={() => setSafetyOpen((open) => !open)}
                         accessibilityRole="button"
                         accessibilityLabel={row.label}
@@ -1062,7 +1077,8 @@ export function ProfileScreen() {
                               <PressScale
                                 key={admin.route}
                                 haptic={false}
-                                style={({ pressed }) => [styles.subRow, styles.rowDivider, pressed && styles.rowPressed]}
+                                dim={PRESS_DIM}
+                                style={[styles.subRow, styles.rowDivider]}
                                 onPress={() => navigation.navigate(admin.route)}
                                 accessibilityRole="button"
                                 accessibilityLabel={admin.label}
@@ -1072,9 +1088,22 @@ export function ProfileScreen() {
                               </PressScale>
                             ))
                           : null}
+                        {/* A7: whom you blocked, and the Unblock the block's confirm promises. */}
                         <PressScale
                           haptic={false}
-                          style={({ pressed }) => [styles.subRow, styles.rowDivider, pressed && styles.rowPressed]}
+                          dim={PRESS_DIM}
+                          style={[styles.subRow, styles.rowDivider]}
+                          onPress={() => navigation.navigate('BlockedPeople')}
+                          accessibilityRole="button"
+                          accessibilityLabel="Blocked People"
+                        >
+                          <Text style={styles.subRowTitle} numberOfLines={1}>Blocked People</Text>
+                          <Ionicons name="chevron-forward" size={16} color={colors.textSubtle} />
+                        </PressScale>
+                        <PressScale
+                          haptic={false}
+                          dim={PRESS_DIM}
+                          style={[styles.subRow, styles.rowDivider]}
                           onPress={() => navigation.navigate('DeleteAccount')}
                           accessibilityRole="button"
                           accessibilityLabel="Delete Account"
@@ -1129,7 +1158,8 @@ export function ProfileScreen() {
                   {/* Legal opens in place to its two documents. */}
                   <PressScale
                     haptic={false}
-                    style={({ pressed }) => [styles.row, { minHeight: settingsRowHeight }, styles.rowDivider, pressed && styles.rowPressed]}
+                    dim={PRESS_DIM}
+                    style={[styles.row, { minHeight: settingsRowHeight }, styles.rowDivider]}
                     onPress={() => setLegalOpen((open) => !open)}
                     accessibilityRole="button"
                     accessibilityLabel="Legal"
@@ -1150,8 +1180,9 @@ export function ProfileScreen() {
                       {LEGAL_ROWS.map((doc) => (
                         <PressScale
                           haptic={false}
+                          dim={PRESS_DIM}
                           key={doc.document}
-                          style={({ pressed }) => [styles.subRow, styles.rowDivider, pressed && styles.rowPressed]}
+                          style={[styles.subRow, styles.rowDivider]}
                           onPress={() => navigation.navigate('LegalDocument', { document: doc.document })}
                           accessibilityRole="button"
                           accessibilityLabel={doc.label}
@@ -1170,7 +1201,8 @@ export function ProfileScreen() {
                     <>
                       <PressScale
                         haptic={false}
-                        style={({ pressed }) => [styles.row, { minHeight: settingsRowHeight }, styles.rowDivider, pressed && styles.rowPressed]}
+                        dim={PRESS_DIM}
+                        style={[styles.row, { minHeight: settingsRowHeight }, styles.rowDivider]}
                         onPress={() => setToolsOpen((open) => !open)}
                         accessibilityRole="button"
                         accessibilityLabel={toolsTitle}
@@ -1201,9 +1233,10 @@ export function ProfileScreen() {
               <Card style={[styles.listCard, styles.signOutCard]}>
                 <PressScale
                   haptic={false}
+                  dim={PRESS_DIM}
                   onPress={() => void handleSignOut()}
                   disabled={signingOut}
-                  style={({ pressed }) => [styles.row, styles.signOutRow, { minHeight: settingsRowHeight }, pressed && styles.rowPressed]}
+                  style={[styles.row, styles.signOutRow, { minHeight: settingsRowHeight }]}
                   accessibilityRole="button"
                   accessibilityLabel="Sign Out"
                   accessibilityState={{ disabled: signingOut, busy: signingOut }}
@@ -1215,8 +1248,10 @@ export function ProfileScreen() {
                   )}
                 </PressScale>
               </Card>
+              {VERSION_LINE ? <Text style={styles.versionLine}>{VERSION_LINE}</Text> : null}
             </>
           ) : null}
+          </EntranceView>
         </ScrollView>
         </KeyboardAvoid>
       )}
@@ -1355,9 +1390,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     alignItems: 'center',
     gap: 2,
     marginTop: spacing.sm,
-  },
-  reviewsLinkPressed: {
-    opacity: 0.6,
   },
   reviewsLinkText: {
     ...textScale.label,
@@ -1527,7 +1559,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
-  rowPressed: { opacity: 0.82 },
   rowCopy: { flex: 1, minWidth: 0, gap: 2 },
   rowTitle: {
     ...textScale.control,
@@ -1598,6 +1629,11 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     fontWeight: '700',
   },
   // Sign out: one centred red row in its own lit card at the foot.
+  versionLine: {
+    ...textScale.footnote,
+    color: colors.textSubtle,
+    textAlign: 'center',
+  },
   signOutCard: {
     marginTop: spacing.md,
     marginBottom: spacing.xl,

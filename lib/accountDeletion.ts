@@ -35,6 +35,13 @@ export async function fetchAccountDeletionBlockers(): Promise<{
   return { data: (data ?? []) as AccountDeletionBlocker[], error };
 }
 
+/**
+ * A3: true while this phone deletes its account (DeleteAccountScreen, from the confirm to the end of
+ * the run). App.tsx opens no reset link meanwhile: its session would replace this one, and the
+ * steps still to run would then act on the other account.
+ */
+export const deletionInProgress = { current: false };
+
 export type DeleteAccountResult = {
   /** True when the server refused because blockers exist. The caller re-reads
    *  the blocker list and renders it, rather than showing a raw error. */

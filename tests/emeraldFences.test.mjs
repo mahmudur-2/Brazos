@@ -348,6 +348,35 @@ test('emerald fence: the per-category tile fill is unreachable in dark', () => {
   const jobs = stripComments(read('lib/jobs.ts'));
   assert.match(jobs, /export const JOB_CATEGORY_COLORS: Record<JobCategory, \{ bg: string; icon: string \}>/);
   assert.match(jobs, /export function categoryAccent\(category: JobCategory\)/);
+
+  // LOOK ORDER 1.1 (2026-11-28): one icon ink. In dark, the category glyph on the
+  // three job pages is the mint outline glyph of the list cards; light keeps its fill.
+  for (const path of ['screens/ClientJobDetailScreen.tsx', 'screens/JobDetailScreen.tsx', 'screens/WorkerJobScreen.tsx']) {
+    const glyphs = [...flatten(read(path)).matchAll(/<CategoryGlyph [^>]*\/>/g)].map((m) => m[0]);
+    assert.ok(glyphs.length > 0, `${path} must still draw a category glyph`);
+    for (const glyph of glyphs) {
+      assert.doesNotMatch(glyph, /isDark \? colors\.gold :/, `${path}: no gold category glyph in dark`);
+      assert.match(glyph, /color=\{(?:isDark \? )?colors\.emerald[ }]/, `${path}: the dark category glyph is mint`);
+      assert.match(glyph, /filled=\{!isDark\}/, `${path}: the dark category glyph is the outline`);
+    }
+  }
+});
+
+// LOOK ORDER 1.2 (2026-11-28): "i dont like the golden outline in pitch.. rather it be mint"
+// (the owner, C1:148). In dark the glyph rings on the customer's job page and the Earnings
+// tiles wear the secondary Button's mint rim (components/Button.tsx), and the glyph in each
+// is mint; light keeps its gold and green.
+test('emerald fence: the job page and Earnings glyph rings are the mint rim in dark', () => {
+  for (const path of ['screens/ClientJobDetailScreen.tsx', 'screens/EarningsScreen.tsx']) {
+    const flat = flatten(read(path));
+    assert.doesNotMatch(flat, /\w+Dark: \{[^}]*borderColor: colors\.gold\b/, `${path}: no Dark style holds a gold rim`);
+    assert.doesNotMatch(flat, /color=\{isDark \? colors\.gold : colors\.emerald\}/, `${path}: no gold glyph inside a ring`);
+  }
+  const client = flatten(read('screens/ClientJobDetailScreen.tsx'));
+  assert.match(client, /paymentShieldDark: \{ borderColor: withAlpha\(colors\.emerald, 0\.35\),? \}/);
+  assert.match(client, /borderWidth: 1, borderColor: colors\.gold, \}/, 'light keeps the gold shield ring');
+  const shields = [...client.matchAll(/<View style=\{\[styles\.paymentShield, isDark && styles\.paymentShieldDark\]\}> <Ionicons name="shield-outline" size=\{22\} color=\{isDark \? colors\.emerald : colors\.mark\} \/>/g)];
+  assert.equal(shields.length, 4, 'every payment shield wears the dark override and a mint glyph');
 });
 
 // ---------------------------------------------------------------------------
@@ -1643,7 +1672,7 @@ test('home(8) fence: the [ + ] sits inside the pill, and the bar footprint is th
   // THE FOOTPRINT is the pill's alone: the clearance is pillFootprint(inset, meltBar).
   assert.match(read('hooks/useNavInset.ts'), /return pillFootprint\(insets\.bottom, meltBar\);/);
   const geometry = read('lib/meltBarGeometry.ts');
-  const footprint = geometry.slice(geometry.indexOf('export function pillFootprint'), geometry.indexOf('/** The slot nearest'));
+  const footprint = geometry.slice(geometry.indexOf('export function pillFootprint'), geometry.indexOf('/** Smoothstep from a to b'));
   assert.ok(footprint.length > 40, 'pillFootprint must stay in lib/meltBarGeometry.ts');
   assert.doesNotMatch(footprint, /plus/, 'the footprint arithmetic never reads the +');
 });

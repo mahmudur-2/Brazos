@@ -79,9 +79,9 @@ Navigation resolves an untargeted NAVIGATE against the tab navigator only, and n
 routing targets MyJobs in both modes.
 
 Customer Home roots at `HomeMain`, worker Home at `WorkerHome`; the worker's Home stack carries the
-offer flow (`WorkerResults`, `JobDetail`, `SubmitBid`, `BidSent`). The other four stacks (MyJobs,
+offer flow (`WorkerResults`, `JobDetail`; the bid form is a sheet on `JobDetail`). The other four stacks (MyJobs,
 Messages, Map, Profile) are declared once in `navigation/sharedStacks.tsx` and mounted by both
-trees. MyJobs carries the hire loop (`CompareBids`, `BidDetail`, `Counteroffer`, `Checkout`,
+trees. MyJobs carries the hire loop (`BidDetail`, `Counteroffer`, `Checkout`,
 `JobConfirmed`) and the work loop (`WorkerJob`, `ApproveOrDispute`, `ReviewAndTip`). Profile
 carries account surfaces including `DeleteAccount`.
 
@@ -284,8 +284,9 @@ A reported issue is a `job_disputes` row, opened from `ApproveOrDispute` (custom
 no-show claim. While one is open the payment stays held and `transfers_due` excludes the job. The
 app promises: "Brazos will look at it and reply within 2 business days." The clock starts
 at `job_disputes.created_at`. `resolve_job_dispute()` is service_role only; the app never calls it.
-An active admin decides an issue between two people with `admin_decide_issue(job, side)`
-(`20261116420000_admin_attention.sql`): a security definer wrapper, guard first, active admins only,
+An active admin decides an issue between two people with `admin_decide_line(job, key, side)`
+(`20261128040000_admin_decision_exact.sql`; the key names the card the admin read, and a card changed
+since is refused): a security definer wrapper, guard first, active admins only,
 never on the admin's own job, only a side that a line of `admin_attention()` offers now; it calls
 `resolve_job_dispute()` with a note that names no one and writes one insert-only `admin_decisions`
 row. The same path refunds the customer of a cancelled job whose held payment is directed nowhere.
@@ -448,8 +449,9 @@ call to each drain and `drain_probe_status()` shows its HTTP status.
 
 The owner's list in the app (`20261116420000_admin_attention.sql`): `admin_attention()` gives an
 active admin every line of `payment_attention` and `account_cleanup_attention` (one row per key; the
-key never holds a Stripe id). `decisions` lists the sides `admin_decide_issue()` accepts now, only on
-issue lines and on a cancelled job's held payment, never on the admin's own job; names, the issue's
+key never holds a Stripe id). `decisions` lists the sides `admin_decide_line()` accepts now, only on
+issue lines, on a cancelled job's held payment and on a suspended customer's finished, held payment
+(`customer_suspended_held`, 20261128050000), never on the admin's own job; names, the issue's
 words, the sign-in phone and email (`auth.users`; none for a deleted account) and the job's times
 come only on a line with a decision, and `decision_note` says why a side is not offered. pg_cron
 runs `notify_attention_admins()` every 10 minutes (`brazos-admin-attention`): each line whose finish
@@ -531,7 +533,7 @@ bios, services, offers, reviews and messages.
 | `legal_acceptances` | Terms and Privacy acceptance | owner | owner |
 | `rate_counters` | per account and action, the current window and its hits | `rate_limit_take()` | nobody (no grant) |
 | `job_work_starts` | when the work on a job started; kept after a cancel | trigger on `jobs` | service_role |
-| `admin_decisions`, `admin_attention_seen` | each decision made in the app (insert only); the notice timer's memory | `admin_decide_issue()`; `notify_attention_admins()` | service_role |
+| `admin_decisions`, `admin_attention_seen` | each decision made in the app (insert only); the notice timer's memory | `admin_decide_line()`; `notify_attention_admins()` | service_role |
 
 Plus views `conversations`, `transfers_due`, `refunds_due`, `transfers_ready`, `refunds_ready`,
 `payment_money` and `payment_attention` (service_role), `account_cleanup_attention` (service_role;
@@ -618,14 +620,16 @@ owner.
 `.github/workflows/staging.yml` runs on a push to `mainexpo` touching `supabase/migrations/**`,
 `supabase/functions/**` or `supabase/config.toml`, and on manual dispatch with one input,
 `allow_destructive` (default false). Three jobs in order: `verify` (`npm run verify`), `migrate`
-(environment `staging`: link, list pending, the safety gate, `db push`, list again), `deploy` (every
-function). Two more jobs only report, and never block: `local` (no secret: a fresh local database
-and its schema fingerprint) and `prove` (environment `staging`: the hosted schema against that
+(environment `staging`: the ref must be `STAGING_REF`, link, list pending, the safety gate, `db push`,
+list again), `deploy` (the same ref check, every function). `migrate` also waits for `local` (no
+secret: a fresh local database, its schema fingerprint and the database tests). `prove` only reports
+and never blocks (environment `staging`: the hosted schema against that
 fingerprint), so the Production button's schema check runs on staging first. The CLI is pinned
 (`supabase@2.116.0`); no third-party action holds the credentials.
 
 The safety gate is `scripts/staging-scan.sh` over the files staging reports pending (from the
-database, never the git diff). It gives each file to `scripts/migration-scan.mjs`, a risk detector
+database, never the git diff); a local file the table does not list once, as applied or pending, is
+a FATAL, so `db push` cannot apply a file the gate never read. It gives each file to `scripts/migration-scan.mjs`, a risk detector
 that reads the file as SQL statements: a keyword inside a string, a comment or a `$tag$` body never
 counts, and a statement split over lines counts as one. Definitions and additions pass (the list
 is in that file's header). Everything else is flagged with its line and a reason: a removal or a
@@ -661,9 +665,8 @@ The safety checks refuse the staging ref, the retired ref, a Stripe key that doe
 is found by its URL, and each setting is read back after it is written. The server key is the
 secret key named `default` (else the legacy `service_role` key), masked before any use; it goes to
 the timers through `set_drain_secrets` on every press, and the functions get only
-`STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. The scan is `scripts/staging-scan.sh`: on a
-database with no applied migration, a flagged file is listed and allowed; after that, it needs
-`allow_destructive`. Each job ends with one PASS/FAIL table and one sentence per FAIL.
+`STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. The scan is `scripts/staging-scan.sh`: a flagged
+file needs `allow_destructive`, on a database with no applied migration too. Each job ends with one PASS/FAIL table and one sentence per FAIL.
 
 ## Legal text and the public website
 

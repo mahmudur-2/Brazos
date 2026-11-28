@@ -1,6 +1,8 @@
-import { Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { controls, layout, radius, spacing, type EmeraldPalette, type as typeScale } from '../tokens';
 import { themedStyles, useThemeColors } from '../../lib/theme';
+import { PressScale } from '../../components/PressScale';
+import { PRESS_DIM } from '../../components/PressScale.shared';
 
 /** The word on a sheet's right: "Done" where closing APPLIES what the sheet
  *  holds, "Cancel" where closing only dismisses it (F9, owner 2026-11-16: one
@@ -54,7 +56,8 @@ export function SheetHeader({
       {showHandle ? <View style={[styles.handle, handleStyle]} /> : null}
       <View style={[styles.row, rowStyle]}>
         {onCancel ? (
-          <Pressable
+          <PressScale
+            dim={PRESS_DIM}
             onPress={onCancel}
             hitSlop={12}
             style={styles.word}
@@ -62,7 +65,7 @@ export function SheetHeader({
             accessibilityLabel="Cancel"
           >
             <Text style={styles.cancelLabel}>Cancel</Text>
-          </Pressable>
+          </PressScale>
         ) : null}
         <View style={styles.titles}>
           {title ? (
@@ -76,7 +79,8 @@ export function SheetHeader({
             </Text>
           ) : null}
         </View>
-        <Pressable
+        <PressScale
+          dim={PRESS_DIM}
           onPress={onDismiss}
           hitSlop={12}
           style={styles.word}
@@ -84,7 +88,7 @@ export function SheetHeader({
           accessibilityLabel={dismissWord}
         >
           <Text style={[styles.dismissLabel, isDark && styles.dismissLabelDark]}>{dismissWord}</Text>
-        </Pressable>
+        </PressScale>
       </View>
     </>
   );

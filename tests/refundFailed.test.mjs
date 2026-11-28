@@ -271,24 +271,26 @@ test('R5-A5, R7-A3 · [static] no "on its way to the worker" beside a refund (qu
 
   // The refund branch comes before the approval sentences; a comment may sit after "?".
   const approve = code('screens/ApproveOrDisputeScreen.tsx').match(
-    /releaseRequested && !isPayoutOnItsWay\(payment\) \? (?:\/\/[^']*)?payment\.release_reason === 'auto_approved' \? '([^']*)' : '([^']*)' : releaseRequested \? payment\.release_reason === 'auto_approved' \? (?:\/\/[^']*)?'([^']*)' : '([^']*)'/
+    /releaseRequested && !isPayoutOnItsWay\(payment\) \? (?:\/\/[^']*)?payment\.release_reason === 'auto_approved' \? '([^']*)' : payment\.release_reason === 'dispute_resolved' \? '([^']*)' : '([^']*)' : releaseRequested \? payment\.release_reason === 'auto_approved' \? (?:\/\/[^']*)?'([^']*)' : payment\.release_reason === 'dispute_resolved' \? '([^']*)' : '([^']*)'/
   );
   assert.ok(approve, 'ApproveOrDispute: the refund branch, then the approval sentences');
   // R7-A3: on a refund row an issue can have been reported after the timer: RT's existing first sentence.
   // Codex R8-A1: so on every row not on its way (an issue after the timer is Failure A, refund or not).
-  assert.deepEqual(approve.slice(1, 3), ['Approved automatically.', 'You approved the work.']);
-  assert.deepEqual(approve.slice(3, 5), [
+  assert.deepEqual(approve.slice(1, 4), ['Approved automatically.', 'Approved by a Brazos decision.', 'You approved the work.']);
+  assert.deepEqual(approve.slice(4, 7), [
     `Approved automatically with no issue reported.${ON_ITS_WAY}`,
+    `Approved by a Brazos decision.${ON_ITS_WAY}`,
     `You approved the work.${ON_ITS_WAY}`,
   ], 'control: without a refund issue the sentences are as before');
 
   const review = code('screens/ReviewAndTipScreen.tsx').match(
-    /: !isPayoutOnItsWay\(payment\) \? (?:\/\/[^']*)?payment\.release_reason === 'auto_approved' \? '([^']*)' : '([^']*)' : payment\.release_reason === 'auto_approved' \? '([^']*)' : '([^']*)'/
+    /: !isPayoutOnItsWay\(payment\) \? (?:\/\/[^']*)?payment\.release_reason === 'auto_approved' \? '([^']*)' : payment\.release_reason === 'dispute_resolved' \? '([^']*)' : '([^']*)' : payment\.release_reason === 'auto_approved' \? '([^']*)' : payment\.release_reason === 'dispute_resolved' \? '([^']*)' : '([^']*)'/
   );
   assert.ok(review, 'ReviewAndTip: the refund branch, then the approval sentences');
-  assert.deepEqual(review.slice(1, 3), ['Approved automatically.', 'Approved on your say-so.']);
-  assert.deepEqual(review.slice(3, 5), [
+  assert.deepEqual(review.slice(1, 4), ['Approved automatically.', 'Approved by a Brazos decision.', 'Approved on your say-so.']);
+  assert.deepEqual(review.slice(4, 7), [
     `Approved automatically.${ON_ITS_WAY}`,
+    `Approved by a Brazos decision.${ON_ITS_WAY}`,
     `Approved on your say-so.${ON_ITS_WAY}`,
   ], 'control: without a refund issue the sentences are as before');
 });

@@ -62,7 +62,7 @@ test('O1: admin_attention supersedes the cleanup view\'s "no admin in the app, n
   for (const words of [
     'an active admin reads its lines in the app through `admin_attention()`, and the notice timer pushes them (finish stripe; see Notifications).',
     'never a contact, a name, an amount or a Stripe id; `admin_attention_seen` holds keys and times only.',
-    'An active admin decides an issue between two people with `admin_decide_issue(job, side)`',
+    'An active admin decides an issue between two people with `admin_decide_line(job, key, side)`',
   ]) has(doc, words, DOC);
   assert.doesNotMatch(doc, /no admin in the app/, 'the doc no longer says no admin in the app');
 });

@@ -82,7 +82,7 @@ export function ServicesPricingScreen() {
     if (!user) return;
     setLoadError(null);
     const [profileRes, servicesRes] = await Promise.all([
-      fetchMyProfile(user.id),
+      fetchMyProfile(),
       fetchWorkerServices(user.id),
     ]);
     if (profileRes.error) setLoadError(userMessage(profileRes.error));
@@ -187,7 +187,7 @@ export function ServicesPricingScreen() {
   async function saveAvailability(patch: { accepting_work?: boolean; availability_note?: string | null }) {
     if (!user || savingAvailability) return;
     setSavingAvailability(true);
-    const { data, error } = await updateProfile(user.id, patch);
+    const { data, error } = await updateProfile(patch);
     setSavingAvailability(false);
     if (error) {
       // The toggle/note keep their edited values; nothing typed is lost.

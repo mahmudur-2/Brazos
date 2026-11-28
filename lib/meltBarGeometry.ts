@@ -47,16 +47,6 @@ export function underBarFade(
   return { height, solidAt };
 }
 
-/** The slot nearest `x`. */
-export function nearestSlot(x: number, centres: readonly number[]): number {
-  'worklet';
-  let best = 0;
-  for (let i = 1; i < centres.length; i++) {
-    if (Math.abs(centres[i] - x) < Math.abs(centres[best] - x)) best = i;
-  }
-  return best;
-}
-
 /** Smoothstep from a to b (either order). */
 export function smooth(a: number, b: number, t: number): number {
   'worklet';

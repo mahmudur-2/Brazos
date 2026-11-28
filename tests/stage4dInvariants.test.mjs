@@ -38,7 +38,7 @@ const toDataUrl = (js) =>
 const formattersModule = (async () => {
   const jobsJs = stripTypeScriptTypes(await read('lib/jobs.ts'), { mode: 'strip' });
   const start = jobsJs.indexOf('export function formatBudget');
-  const end = jobsJs.indexOf('export async function fetchClientJobStats');
+  const end = jobsJs.indexOf('export function formatBidCount');
   assert.ok(start > 0 && end > start, 'the formatter span must exist in lib/jobs.ts');
   // 2026-09-30 (idea 5): arrivalWindowLabel moves the window by a running-late tap through
   // lib/runningLate.ts — itself pure, with no imports — so the span is evaluated beside it: the one

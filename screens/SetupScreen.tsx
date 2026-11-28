@@ -292,7 +292,7 @@ export function SetupScreen({ legalComplete, onFinished }: SetupScreenProps) {
             style={styles.signOutRow}
             accessibilityRole="button"
           >
-            <Text style={styles.signOut}>Sign out</Text>
+            <Text style={styles.signOut}>Sign Out</Text>
           </Pressable>
         </Animated.View>
       </View>

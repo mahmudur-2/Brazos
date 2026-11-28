@@ -235,16 +235,5 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     ...textScale.footnote,
     color: colors.textMuted,
   },
-  skeletonLine: {
-    height: 12,
-    borderRadius: radius.sm,
-  },
-  skeletonLineShort: {
-    width: '60%',
-  },
-  skeletonLineTiny: {
-    width: '35%',
-    height: 14,
-  },
   }),
 );

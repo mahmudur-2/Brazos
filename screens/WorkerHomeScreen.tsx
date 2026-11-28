@@ -343,7 +343,7 @@ export function WorkerHomeScreen() {
   async function saveAcceptingWork(next: boolean) {
     if (!user || savingAvailability) return;
     setSavingAvailability(true);
-    const { data, error: saveError } = await updateProfile(user.id, { accepting_work: next });
+    const { data, error: saveError } = await updateProfile({ accepting_work: next });
     setSavingAvailability(false);
     if (saveError) {
       await alertAsync('Could not save availability', userMessage(saveError));

@@ -482,7 +482,7 @@ test('4d-1 · [executed] a cancelled job held for review: the held payment and t
     'PAYMENT', '$0', 'Refund on its way to the customer', 'This job was cancelled. Casey’s payment goes back to them.',
   ], 'a cancelled job whose refund is queued');
   assert.deepEqual(drawWorkerCard({ job: { id: 'j-1', status: 'in_progress' }, payment: ROW }), [
-    'PAYMENT', '$32.37', 'Held in protection — yours when the customer approves',
+    'PAYMENT', '$32.37', 'Held in protection — yours when the work is approved',
     'Casey placed the funds in protection. They’re released only after the finished work is approved.',
     'Customer’s Payment · Held', '$37.63', 'Protection Fee', '$5.26', 'You Get', '$32.37',
   ], 'an in-progress job');

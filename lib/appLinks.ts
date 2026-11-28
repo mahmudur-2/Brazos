@@ -18,11 +18,6 @@ import { alertAsync } from './dialog';
  */
 export const SUPPORT_EMAIL = 'brazosmvp@gmail.com';
 
-/** The mailto: URL for {@link SUPPORT_EMAIL}, assembled in one place. */
-export function supportMailtoUrl(): string {
-  return `mailto:${SUPPORT_EMAIL}`;
-}
-
 /**
  * T3: the one way the app opens the support address (the Profile row, an unsettled deletion
  * blocker, the suspended screen). `Linking.openURL` is the house shape (see

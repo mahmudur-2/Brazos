@@ -112,7 +112,7 @@ export function PaymentMethodsScreen() {
               <Text style={styles.heroTitle}>Honest by design.</Text>
               <Text style={styles.bodyText}>
                 {stripe
-                  ? 'Your card is charged only when you protect a payment, and the funds stay held until you approve the finished work.'
+                  ? 'Your card is charged only when you protect a payment, and the funds stay held until the finished work is approved.'
                   : 'Payments aren’t available right now, so nothing here can move money.'}
               </Text>
             </Card>

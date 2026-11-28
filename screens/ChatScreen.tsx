@@ -31,6 +31,8 @@ import { invalidateJobs } from '../lib/queryClient';
 import { OfferCard } from '../components/OfferCard';
 import { PayoutsGateCard, useMyPayoutsGate } from '../components/PayoutsGateCard';
 import { PhotoViewer } from '../components/PhotoViewer';
+import { PressScale } from '../components/PressScale';
+import { PRESS_DIM } from '../components/PressScale.shared';
 
 import { ScreenHeader } from '../components/ScreenHeader';
 import { useAuth } from '../hooks/useAuth';
@@ -69,13 +71,12 @@ import {
 } from '../lib/directThreads';
 import { chatTargetKey, type ChatTarget } from '../lib/messages';
 import {
-  blockUser,
   EMPTY_RELATION,
   fetchRelation,
   relationStatus,
-  unblockUser,
   type RelationState,
 } from '../lib/moderation';
+import { blockPerson, unblockPerson } from '../lib/blockActions';
 import { ReportDialog } from '../components/ReportDialog';
 import { useMode } from '../modes';
 import {
@@ -559,22 +560,12 @@ export function ChatScreen() {
 
   async function block() {
     if (!user || !counterpartyId) return;
-    const ok = await confirmAsync({
-      title: `Block ${counterpartyName}?`,
-      message: "You won't be able to message each other on any job. You can undo this later.",
-      confirmText: 'Block',
-      destructive: true,
-    });
-    if (!ok) return;
-    const { error: blockError } = await blockUser(user.id, counterpartyId);
-    if (blockError) await alertAsync('Could not block', userMessage(blockError));
-    await rereadRelation();
+    if (await blockPerson(user.id, counterpartyId, counterpartyName)) await rereadRelation();
   }
 
   async function unblock() {
     if (!user || !counterpartyId) return;
-    const { error: unblockError } = await unblockUser(user.id, counterpartyId);
-    if (unblockError) await alertAsync('Could not unblock', userMessage(unblockError));
+    await unblockPerson(user.id, counterpartyId);
     await rereadRelation();
   }
 
@@ -1188,17 +1179,18 @@ export function ChatScreen() {
           right={
             counterparty && !isSelfConversation ? (
               <View style={styles.headerMenuAnchor}>
-                <Pressable
+                <PressScale
+                  dim={PRESS_DIM}
                   onPress={() => toggleMenu('header')}
                   hitSlop={10}
                   accessibilityRole="button"
                   accessibilityLabel="More"
                   accessibilityHint={`Actions for ${counterparty.full_name ?? 'this person'}`}
                   accessibilityState={{ expanded: openMenu === 'header' }}
-                  style={({ pressed }) => [styles.headerDots, pressed && styles.headerDotsPressed]}
+                  style={styles.headerDots}
                 >
                   <Ionicons name="ellipsis-horizontal" size={22} color={colors.mark} />
-                </Pressable>
+                </PressScale>
                 <DropMenu
                   visible={openMenu === 'header'}
                   onClose={closeMenus}
@@ -1681,9 +1673,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  headerDotsPressed: {
-    opacity: 0.6,
   },
   error: {
     color: colors.danger,
