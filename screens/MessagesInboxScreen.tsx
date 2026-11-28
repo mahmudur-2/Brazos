@@ -45,9 +45,8 @@ import { fetchMyPendingOffers } from '../lib/offers';
 import { fetchJobLifecycleStates } from '../lib/inboxStages';
 import type { JobLifecycleState } from '../lib/jobLifecycle';
 import { inboxStage } from '../lib/liveJobStatus';
-import { alertAsync, confirmAsync } from '../lib/dialog';
 import { userMessage } from '../lib/errorMessage';
-import { blockUser, unblockUser } from '../lib/moderation';
+import { blockPerson, unblockPerson } from '../lib/blockActions';
 import type { MessagesStackNavigation } from '../lib/navigation';
 import {
   INBOX_FILTERS,
@@ -396,24 +395,12 @@ export function MessagesInboxScreen() {
     setMenuUserId(null);
 
     if (target.blocking) {
-      const { error } = await unblockUser(user.id, target.userId);
-      if (error) await alertAsync('Could not unblock', userMessage(error));
+      await unblockPerson(user.id, target.userId);
       await refresh();
       return;
     }
 
-    const ok = await confirmAsync({
-      title: `Block ${target.name}?`,
-      message:
-        "You won't be able to message each other on any job. You can undo this later.",
-      confirmText: 'Block',
-      destructive: true,
-    });
-    if (!ok) return;
-
-    const { error } = await blockUser(user.id, target.userId);
-    if (error) await alertAsync('Could not block', userMessage(error));
-    await refresh();
+    if (await blockPerson(user.id, target.userId, target.name)) await refresh();
   }
 
   // THE LIVE ROW behind the open menu, re-read every render from the rows the

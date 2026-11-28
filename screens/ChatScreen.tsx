@@ -71,13 +71,12 @@ import {
 } from '../lib/directThreads';
 import { chatTargetKey, type ChatTarget } from '../lib/messages';
 import {
-  blockUser,
   EMPTY_RELATION,
   fetchRelation,
   relationStatus,
-  unblockUser,
   type RelationState,
 } from '../lib/moderation';
+import { blockPerson, unblockPerson } from '../lib/blockActions';
 import { ReportDialog } from '../components/ReportDialog';
 import { useMode } from '../modes';
 import {
@@ -561,22 +560,12 @@ export function ChatScreen() {
 
   async function block() {
     if (!user || !counterpartyId) return;
-    const ok = await confirmAsync({
-      title: `Block ${counterpartyName}?`,
-      message: "You won't be able to message each other on any job. You can undo this later.",
-      confirmText: 'Block',
-      destructive: true,
-    });
-    if (!ok) return;
-    const { error: blockError } = await blockUser(user.id, counterpartyId);
-    if (blockError) await alertAsync('Could not block', userMessage(blockError));
-    await rereadRelation();
+    if (await blockPerson(user.id, counterpartyId, counterpartyName)) await rereadRelation();
   }
 
   async function unblock() {
     if (!user || !counterpartyId) return;
-    const { error: unblockError } = await unblockUser(user.id, counterpartyId);
-    if (unblockError) await alertAsync('Could not unblock', userMessage(unblockError));
+    await unblockPerson(user.id, counterpartyId);
     await rereadRelation();
   }
 

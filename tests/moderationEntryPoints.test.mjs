@@ -72,6 +72,33 @@ test('B3 · every surface that shows another person\'s content offers Report (an
   assert.match(viewer, /accessibilityLabel="Report photo"/);
 });
 
+test('A6 · wherever a person can be reported they can be blocked, through the one Block the chat and the inbox run', () => {
+  // The one action: the confirm's words, the block, the failure, the undo.
+  const actions = stripComments(read('lib/blockActions.ts'));
+  assert.match(
+    actions,
+    /title: `Block \$\{name\}\?`,\s*message: "You won't be able to message each other on any job\. You can undo this later\.",\s*confirmText: 'Block',\s*destructive: true,/
+  );
+  assert.match(actions, /const \{ error \} = await blockUser\(userId, otherId\);\s*if \(error\) await alertAsync\('Could not block', userMessage\(error\)\);/);
+  assert.match(actions, /const \{ error \} = await unblockUser\(userId, otherId\);\s*if \(error\) await alertAsync\('Could not unblock', userMessage\(error\)\);/);
+
+  // Chat and the inbox run it and keep no copy of their own.
+  for (const path of ['screens/ChatScreen.tsx', 'screens/MessagesInboxScreen.tsx']) {
+    const code = stripComments(read(path));
+    assert.match(code, /import \{ blockPerson, unblockPerson \} from '\.\.\/lib\/blockActions';/, `${path} imports the one Block`);
+    assert.doesNotMatch(code, /You won't be able to message each other/, `${path} keeps no copy of the confirm`);
+  }
+
+  // Beside every Report link (the four hosts above): the menus' own Block row, the same action.
+  const link = stripComments(read('components/ReportContentLink.tsx'));
+  assert.match(link, /const \[blockRow\] = personSafetyItems\(\{\s*blocking,/);
+  assert.match(link, /onBlock: \(\) => void blockPerson\(user\.id, reportedId, reportedName\),/);
+  assert.match(link, /onUnblock: \(\) => void unblockPerson\(user\.id, reportedId\),/);
+  assert.match(link, /<PressScale[\s\S]*?dim=\{PRESS_DIM\}[\s\S]*?onPress=\{blockRow\.onPress\}[\s\S]*?\{blockRow\.label\}<\/Text>/);
+  // Its state is the chat's: the relation, read again whenever the hidden set changes.
+  assert.match(link, /fetchRelation\(user\.id, reportedId\)\.then\(\(relation\) => \{\s*if \(active\) setBlocking\(relation\.blocking\);/);
+});
+
 test('B3 · a blocked person leaves the feeds: open jobs, worker search, reviews', () => {
   const hook = stripComments(read('hooks/useHiddenUserIds.ts'));
   assert.match(hook, /useSyncExternalStore\(subscribeHiddenUsers, hiddenUserIds, hiddenUserIds\)/);

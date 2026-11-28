@@ -752,7 +752,8 @@ test('[static] one action model, one entry mechanic, and no empty second sheet',
   assert.match(personMenus, /key: 'block', label: 'Block',/);
   // Both rows go through the screen's own toggle, which confirms before a block.
   assert.match(screen, /onBlock: \(\) => toggleBlock\(menuTarget\),\s*onUnblock: \(\) => toggleBlock\(menuTarget\),/);
-  assert.match(screen, /async function toggleBlock\(target: SheetTarget\) \{[\s\S]*?const ok = await confirmAsync\(\{[\s\S]*?destructive: true,[\s\S]*?await blockUser\(user\.id, target\.userId\);/);
+  // A6: the confirm and the block are the one shared action (lib/blockActions.ts).
+  assert.match(screen, /async function toggleBlock\(target: SheetTarget\) \{[\s\S]*?if \(await blockPerson\(user\.id, target\.userId, target\.name\)\) await refresh\(\);/);
 
   // Lean D3c: the inbox states are gone — no mute, timed block, mark unread,
   // archive, hide, clear or delete, no Face ID gate and no swipe.
