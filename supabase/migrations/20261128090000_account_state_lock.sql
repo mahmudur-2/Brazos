@@ -46,6 +46,11 @@
 --    any row, so an offer and a ban or a deletion of the worker take turns: the offer then reads
 --    the worker afresh, or the ban settles the offer. A bid needs no new lock: it reads the job for
 --    share, which the ban of its customer locks for update.
+-- 5. ban_user(uuid,uuid), restated from 20261128040000_admin_decision_exact.sql (20261128050000 does not
+--    restate it): after the job locks and the unfinished-job refusal, the target's unpaid tips as a
+--    worker are voided, so a tip sheet opened before the ban cannot pay a suspended worker: a row with
+--    an intent goes to intents_to_cancel, and a charge that lands anyway is refunded in full
+--    (funded_after_void, 20261128030000). A tip already held keeps its way (a ban never claws back).
 --
 -- Additive under scripts/staging-scan.sh: no DROP, no top-level UPDATE or DELETE, no DO block.
 
@@ -497,5 +502,114 @@ revoke all on function public.create_offer(integer,uuid,text,uuid,text,text,text
 grant execute on function public.create_offer(integer,uuid,text,uuid,text,text,text,text,jsonb,jsonb,double precision,double precision,uuid) to authenticated;
 
 -- (no comment on public.create_offer(integer,uuid,text,uuid,text,text,text,text,jsonb,jsonb,double precision,double precision,uuid))
+
+-- 5. ban_user(): the suspended worker's unpaid tips are voided.
+CREATE OR REPLACE FUNCTION public.ban_user(p_target uuid, p_report_id uuid DEFAULT NULL::uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_job record;
+  v_other uuid;
+  v_jobs uuid[] := '{}';
+  v_i integer;
+begin
+  perform public.require_active_caller();
+  -- A3: only an ACTIVE admin.
+  if not public.current_user_is_admin() then
+    raise exception 'Only admins may ban users';
+  end if;
+  -- S4-10: never the caller's own account, never an admin account.
+  if p_target = auth.uid()
+     or exists (select 1 from public.profiles p where p.id = p_target and coalesce(p.is_admin, false)) then
+    raise exception 'An admin account cannot be banned in the app.';
+  end if;
+
+  -- A8-02: the account lock, exclusive, before any row lock. An accept that names this account
+  -- (accept_offer() takes it shared) waits for this ban, or this ban waits for that accept.
+  perform public.lock_account(p_target, false);
+
+  -- Every job of the account, locked next: delete_my_account()'s order (jobs, then payments).
+  perform 1
+  from public.jobs
+  where client_id = p_target or assigned_worker_id = p_target
+  order by id
+  for update;
+
+  -- S5 (P2-02): never a person the caller has a hired or started job with. The suspension would
+  -- refund that job in full to its customer (Terms section 12), the admin included; the admin cancels
+  -- his own job first, by its own rules. Read after the locks, so the set cannot change.
+  if exists (select 1 from public.jobs j
+              where j.status in ('assigned', 'in_progress')
+                and ((j.client_id = p_target and j.assigned_worker_id = auth.uid())
+                     or (j.assigned_worker_id = p_target and j.client_id = auth.uid()))) then
+    raise exception 'You have an unfinished job with this person, so you cannot suspend them. Cancel your job with them first.';
+  end if;
+
+  -- S3 (account_state_lock): the unpaid tips waiting for this worker are voided, as no new tip may
+  -- reach a suspended worker (begin_tip_payment), so a tip sheet opened before this ban cannot pay
+  -- him: a row with an intent goes to the cancel queue (intents_to_cancel), and a charge that lands
+  -- anyway is refunded in full (funded_after_void). Under the job locks above: jobs, then payments.
+  update public.payments
+     set status = 'voided', last_error = 'worker suspended before the tip was paid', updated_at = now()
+   where kind = 'tip' and payee_id = p_target and status = 'unfunded';
+
+  -- A8-01 (Terms section 12): every unfinished job of the account is cancelled through the one cancel
+  -- path's account_suspended mode, the account as actor: the customer's open, hired or started job,
+  -- the worker's hired or started job. A draft or a done job is not touched. The money keeps its rule
+  -- there (cancel_job_core()): a ban never claws back money that already has a direction.
+  for v_job in
+    select j.id, j.client_id, j.assigned_worker_id
+    from public.jobs j
+    where (j.client_id = p_target and j.status in ('open', 'assigned', 'in_progress'))
+       or (j.assigned_worker_id = p_target and j.client_id is distinct from p_target
+           and j.status in ('assigned', 'in_progress'))
+    order by j.id
+  loop
+    perform public.cancel_job_core(v_job.id, 'account_suspended', p_target);
+    v_other := case when v_job.client_id = p_target then v_job.assigned_worker_id else v_job.client_id end;
+    if v_other is not null then
+      v_jobs := v_jobs || v_job.id;
+    end if;
+  end loop;
+
+  -- The offers still open on other people's jobs (the cancellations above settled the ones on the
+  -- jobs they cancelled, through jobs_settle_offers_on_cancel), so no Accept waits on this account.
+  perform public.settle_offers_of_suspended(p_target);
+
+  -- B1: the profiles_ban_record_sign_in_phone trigger records the sign-in phone on this UPDATE.
+  update public.profiles set banned = true where id = p_target;
+
+  -- The thread line on each job this ban cancelled, as before. There's no system-sender concept in
+  -- `messages`, so it is attributed to the banned user and lands as an INBOUND message for the
+  -- person being told.
+  for v_i in 1 .. coalesce(array_length(v_jobs, 1), 0) loop
+    insert into public.messages (job_id, sender_id, content)
+    values (
+      v_jobs[v_i],
+      p_target,
+      'This job was cancelled automatically because this account was suspended by Brazos.'
+    );
+  end loop;
+
+  -- No push reaches the banned person's devices.
+  update public.push_tokens
+     set active = false
+   where user_id = p_target
+     and active;
+
+  if p_report_id is not null then
+    update public.reports set status = 'actioned' where id = p_report_id;
+  end if;
+end;
+$function$;
+
+revoke all on function public.ban_user(uuid,uuid) from public, anon, authenticated, service_role;
+grant execute on function public.ban_user(uuid,uuid) to authenticated;
+
+comment on function public.ban_user(uuid,uuid) is
+  'Admin only (an ACTIVE admin, current_user_is_admin(); A3); never an admin account, the caller''s own included (S4-10). ban_switch (S4-01): takes the account lock (lock_account, exclusive; A8-02), locks the account''s jobs, then (S5, P2-02) refuses a target the caller has a hired or started job with (''You have an unfinished job with this person, so you cannot suspend them. Cancel your job with them first.''; nothing changes), then (A8-01, Terms section 12) cancels every unfinished one through cancel_job_core() in its account_suspended mode, the account as actor: its open, hired or started jobs as customer and its hired or started jobs as worker are always cancelled, cancelled_at stamped, cancelled_by and cancel_reason null; a checkout never finished is voided as cancel_job() voids it, an undirected held payment is refunded in full (refund_reason account_suspended) except on its started job as customer, where the held row is left undirected for the operator (A11 review 2), and a payment that already has a direction keeps it (a ban never claws money back); the other party gets one jobs notice. Then its other pending offers are settled (settle_offers_of_suspended), then the account is banned (the profiles_ban_record_sign_in_phone trigger records the sign-in phone; B1), the thread on each cancelled job that has another party gets its line, its push tokens are switched off, and the report is actioned. No sign-in ban: auth.users is not touched. S3 (account_state_lock): after the job locks and that refusal, the account''s unpaid tips as a worker (kind tip, status unfunded) are voided (last_error worker suspended before the tip was paid): a row with an intent goes to intents_to_cancel, and a charge that lands anyway is refunded in full (funded_after_void).';
 
 commit;

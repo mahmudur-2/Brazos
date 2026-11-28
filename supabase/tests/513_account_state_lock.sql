@@ -11,6 +11,7 @@
 --   §4 a deleted account is no longer active, also when it was suspended first.
 --   §6 accepting again: a cancelled job says so (no "hired" answer); a hire that stands answers as before.
 --   §7 a direct offer takes the worker's account lock as well, before it reads the worker.
+--   §8 a ban voids the unpaid tips waiting for the suspended worker.
 --   §5 (last) a guarded reader still answers in a read-only transaction (the shared lock is no write).
 --
 -- One session proves the locks are TAKEN, in which ORDER, and that each read is made again after them
@@ -19,13 +20,15 @@
 --
 -- THE CAST: Ada (admin); Lia, Pia, Ron, Uma (one guarded call each) and Eve (an exempt call only);
 -- Bart (suspended, then deleted), Bea (suspended), Dee (deleted), Ola (active, for §5); Cia and Wyn
--- (a customer and a worker, §6); Cyd and Wren (§7). Everything rolls back.
+-- (a customer and a worker, §6); Cyd and Wren (§7);
+-- Cole (a customer), Tess (a worker he tipped, then suspended) and Tad (another worker, §8). Everything
+-- rolls back.
 \set tests_included 1
 \ir _helpers.sql
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(15);
+select plan(18);
 
 -- The account lock rows this backend holds for one account: the modes, in order (471's reader).
 create function pg_temp.account_locks(p_id uuid) returns text language sql as $$
@@ -63,6 +66,9 @@ select tests.create_user('s3.cia@brazos.test',  'Cia Client')  as cia  \gset
 select tests.create_user('s3.wyn@brazos.test',  'Wyn Worker')  as wyn  \gset
 select tests.create_user('s3.cyd@brazos.test',  'Cyd Client')  as cyd  \gset
 select tests.create_user('s3.wren@brazos.test', 'Wren Worker') as wren \gset
+select tests.create_user('s3.cole@brazos.test', 'Cole Client') as cole \gset
+select tests.create_user('s3.tess@brazos.test', 'Tess Tipped') as tess \gset
+select tests.create_user('s3.tad@brazos.test',  'Tad Active')  as tad  \gset
 update public.profiles set is_admin = true where id = :'ada';
 
 -- ---------------------------------------------------------------------------
@@ -244,6 +250,54 @@ select ok(
      from (select prosrc as s from pg_proc
             where oid = 'public.create_offer(integer,uuid,text,uuid,text,text,text,text,jsonb,jsonb,double precision,double precision,uuid)'::regprocedure) x),
   '7c: the worker''s account lock comes after the argument checks, before any row lock and before the worker is read'
+);
+
+-- ---------------------------------------------------------------------------
+-- 8. A ban voids the unpaid tips waiting for the suspended worker, so a tip sheet opened before the
+--    ban cannot pay him: a voided row with an intent goes to the cancel queue, and a charge that lands
+--    anyway is refunded in full (funded_after_void, 320 T5). FIXTURE SURGERY, DECLARED: the done jobs,
+--    their released payments and the tip rows are raw rows by the runner, in the shapes approval and
+--    begin_tip_payment reach (320 and 471 prove those writers).
+-- ---------------------------------------------------------------------------
+insert into public.jobs (client_id, title, assigned_worker_id, status, completed_at)
+values (:'cole', 'S3 tip intent', :'tess', 'completed', now() - interval '1 day') returning id as tj1 \gset
+insert into public.jobs (client_id, title, assigned_worker_id, status, completed_at)
+values (:'cole', 'S3 tip no intent', :'tess', 'completed', now() - interval '1 day') returning id as tj2 \gset
+insert into public.jobs (client_id, title, assigned_worker_id, status, completed_at)
+values (:'cole', 'S3 tip held', :'tess', 'completed', now() - interval '1 day') returning id as tj3 \gset
+insert into public.jobs (client_id, title, assigned_worker_id, status, completed_at)
+values (:'cole', 'S3 tip other worker', :'tad', 'completed', now() - interval '1 day') returning id as tj4 \gset
+insert into public.payments (job_id, payer_id, payee_id, amount_cents, platform_fee_cents, customer_fee_cents, provider, provider_ref, status,
+                             release_requested_at, transfer_cents, release_reason, released_at)
+select j.id, :'cole', j.assigned_worker_id, 4800, 480, 300, 'stripe', 'pi_s3_job_' || right(j.id::text, 6), 'released',
+       now() - interval '2 hours', 4320, 'approved', now() - interval '1 hour'
+  from public.jobs j where j.id in (:'tj1', :'tj2', :'tj3', :'tj4');
+insert into public.payments (job_id, payer_id, payee_id, kind, amount_cents, platform_fee_cents, customer_fee_cents,
+                             provider, provider_ref, status, funding_due_at, held_at)
+values (:'tj1', :'cole', :'tess', 'tip', 500, 0, 0, 'stripe', 'pi_s3_tip1', 'unfunded', now() + interval '24 hours', null),
+       (:'tj2', :'cole', :'tess', 'tip', 500, 0, 0, 'stripe', null,         'unfunded', now() + interval '24 hours', null),
+       (:'tj3', :'cole', :'tess', 'tip', 500, 0, 0, 'stripe', 'pi_s3_tip3', 'held',     null,                       now() - interval '1 hour'),
+       (:'tj4', :'cole', :'tad',  'tip', 500, 0, 0, 'stripe', 'pi_s3_tip4', 'unfunded', now() + interval '24 hours', null);
+select tests.authenticate_as(:'ada');
+select lives_ok(format($$ select public.ban_user(%L) $$, :'tess'), '8a: the admin suspends Tess');
+select tests.clear_auth();
+select is(
+  (select string_agg(j.title || ': ' || p.status::text || ' / ' || coalesce(p.last_error, '-')
+                     || ' / cancel queue ' || (p.id in (select q.id from public.intents_to_cancel q))::text, '; ' order by j.title)
+     from public.payments p join public.jobs j on j.id = p.job_id
+    where p.kind = 'tip' and j.id in (:'tj1', :'tj2', :'tj3', :'tj4')),
+  'S3 tip held: held / - / cancel queue false; '
+  'S3 tip intent: voided / worker suspended before the tip was paid / cancel queue true; '
+  'S3 tip no intent: voided / worker suspended before the tip was paid / cancel queue false; '
+  'S3 tip other worker: unfunded / - / cancel queue false',
+  '8b: the suspended worker''s unpaid tips are voided (the one with an intent is offered for cancel); a tip already held and another worker''s tip are untouched'
+);
+select is(
+  (select string_agg(j.title || ' ' || j.status::text || ' ' || p.status::text, ', ' order by j.title)
+     from public.payments p join public.jobs j on j.id = p.job_id
+    where p.kind = 'job_payment' and j.id in (:'tj1', :'tj2', :'tj3')),
+  'S3 tip held completed released, S3 tip intent completed released, S3 tip no intent completed released',
+  '8c: the done jobs and their released payments are as they were (a ban never claws money back)'
 );
 
 -- ---------------------------------------------------------------------------
