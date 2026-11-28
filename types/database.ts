@@ -1841,6 +1841,7 @@ export type Database = {
           amount_cents: number
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null
@@ -1893,6 +1894,7 @@ export type Database = {
           amount_cents: number
           authorized_at?: string | null
           charge_amount_cents?: number | null
+          charge_ref?: string | null
           chargeback_at?: string | null
           chargeback_cents?: number | null
           chargeback_ref?: string | null
@@ -1945,6 +1947,7 @@ export type Database = {
           amount_cents?: number
           authorized_at?: string | null
           charge_amount_cents?: number | null
+          charge_ref?: string | null
           chargeback_at?: string | null
           chargeback_cents?: number | null
           chargeback_ref?: string | null
@@ -3160,6 +3163,7 @@ export type Database = {
           amount_cents: number | null
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null
@@ -3169,6 +3173,8 @@ export type Database = {
           funding_due_at: string | null
           held_at: string | null
           id: string | null
+          intent_cancel_at: string | null
+          intent_cancel_tried_at: string | null
           job_id: string | null
           kind: Database["public"]["Enums"]["payment_kind"] | null
           last_error: string | null
@@ -3180,8 +3186,10 @@ export type Database = {
           provider: string | null
           provider_ref: string | null
           received_cents: number | null
+          refund_arranged_at: string | null
           refund_attempts: number | null
           refund_cents: number | null
+          refund_failed_at: string | null
           refund_reason: string | null
           refund_ref: string | null
           refund_sent_at: string | null
@@ -3208,6 +3216,7 @@ export type Database = {
           amount_cents?: number | null
           authorized_at?: string | null
           charge_amount_cents?: number | null
+          charge_ref?: string | null
           chargeback_at?: string | null
           chargeback_cents?: number | null
           chargeback_ref?: string | null
@@ -3217,6 +3226,8 @@ export type Database = {
           funding_due_at?: string | null
           held_at?: string | null
           id?: string | null
+          intent_cancel_at?: string | null
+          intent_cancel_tried_at?: string | null
           job_id?: string | null
           kind?: Database["public"]["Enums"]["payment_kind"] | null
           last_error?: string | null
@@ -3228,8 +3239,10 @@ export type Database = {
           provider?: string | null
           provider_ref?: string | null
           received_cents?: number | null
+          refund_arranged_at?: string | null
           refund_attempts?: number | null
           refund_cents?: number | null
+          refund_failed_at?: string | null
           refund_reason?: string | null
           refund_ref?: string | null
           refund_sent_at?: string | null
@@ -3256,6 +3269,7 @@ export type Database = {
           amount_cents?: number | null
           authorized_at?: string | null
           charge_amount_cents?: number | null
+          charge_ref?: string | null
           chargeback_at?: string | null
           chargeback_cents?: number | null
           chargeback_ref?: string | null
@@ -3265,6 +3279,8 @@ export type Database = {
           funding_due_at?: string | null
           held_at?: string | null
           id?: string | null
+          intent_cancel_at?: string | null
+          intent_cancel_tried_at?: string | null
           job_id?: string | null
           kind?: Database["public"]["Enums"]["payment_kind"] | null
           last_error?: string | null
@@ -3276,8 +3292,10 @@ export type Database = {
           provider?: string | null
           provider_ref?: string | null
           received_cents?: number | null
+          refund_arranged_at?: string | null
           refund_attempts?: number | null
           refund_cents?: number | null
+          refund_failed_at?: string | null
           refund_reason?: string | null
           refund_ref?: string | null
           refund_sent_at?: string | null
@@ -3336,6 +3354,7 @@ export type Database = {
           amount_cents: number | null
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null
@@ -3345,6 +3364,8 @@ export type Database = {
           funding_due_at: string | null
           held_at: string | null
           id: string | null
+          intent_cancel_at: string | null
+          intent_cancel_tried_at: string | null
           job_id: string | null
           kind: Database["public"]["Enums"]["payment_kind"] | null
           last_error: string | null
@@ -3356,8 +3377,10 @@ export type Database = {
           provider: string | null
           provider_ref: string | null
           received_cents: number | null
+          refund_arranged_at: string | null
           refund_attempts: number | null
           refund_cents: number | null
+          refund_failed_at: string | null
           refund_reason: string | null
           refund_ref: string | null
           refund_sent_at: string | null
@@ -3384,6 +3407,7 @@ export type Database = {
           amount_cents?: number | null
           authorized_at?: string | null
           charge_amount_cents?: number | null
+          charge_ref?: string | null
           chargeback_at?: string | null
           chargeback_cents?: number | null
           chargeback_ref?: string | null
@@ -3393,6 +3417,8 @@ export type Database = {
           funding_due_at?: string | null
           held_at?: string | null
           id?: string | null
+          intent_cancel_at?: string | null
+          intent_cancel_tried_at?: string | null
           job_id?: string | null
           kind?: Database["public"]["Enums"]["payment_kind"] | null
           last_error?: string | null
@@ -3404,8 +3430,10 @@ export type Database = {
           provider?: string | null
           provider_ref?: string | null
           received_cents?: number | null
+          refund_arranged_at?: string | null
           refund_attempts?: number | null
           refund_cents?: number | null
+          refund_failed_at?: string | null
           refund_reason?: string | null
           refund_ref?: string | null
           refund_sent_at?: string | null
@@ -3432,6 +3460,7 @@ export type Database = {
           amount_cents?: number | null
           authorized_at?: string | null
           charge_amount_cents?: number | null
+          charge_ref?: string | null
           chargeback_at?: string | null
           chargeback_cents?: number | null
           chargeback_ref?: string | null
@@ -3441,6 +3470,8 @@ export type Database = {
           funding_due_at?: string | null
           held_at?: string | null
           id?: string | null
+          intent_cancel_at?: string | null
+          intent_cancel_tried_at?: string | null
           job_id?: string | null
           kind?: Database["public"]["Enums"]["payment_kind"] | null
           last_error?: string | null
@@ -3452,8 +3483,10 @@ export type Database = {
           provider?: string | null
           provider_ref?: string | null
           received_cents?: number | null
+          refund_arranged_at?: string | null
           refund_attempts?: number | null
           refund_cents?: number | null
+          refund_failed_at?: string | null
           refund_reason?: string | null
           refund_ref?: string | null
           refund_sent_at?: string | null
@@ -3642,6 +3675,7 @@ export type Database = {
           amount_cents: number
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null
@@ -3703,6 +3737,7 @@ export type Database = {
           amount_cents: number
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null
@@ -4117,6 +4152,7 @@ export type Database = {
           amount_cents: number
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null
@@ -4252,6 +4288,7 @@ export type Database = {
           amount_cents: number
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null
@@ -4525,6 +4562,7 @@ export type Database = {
           amount_cents: number
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null
@@ -4792,6 +4830,7 @@ export type Database = {
           amount_cents: number
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null
@@ -4910,6 +4949,7 @@ export type Database = {
           amount_cents: number
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null
@@ -4984,6 +5024,7 @@ export type Database = {
           amount_cents: number
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null
@@ -5045,6 +5086,7 @@ export type Database = {
           amount_cents: number
           authorized_at: string | null
           charge_amount_cents: number | null
+          charge_ref: string | null
           chargeback_at: string | null
           chargeback_cents: number | null
           chargeback_ref: string | null

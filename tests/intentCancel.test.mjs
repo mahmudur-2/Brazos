@@ -284,7 +284,7 @@ test('R-F · canceled, read back: the payment_intent.canceled fact, stored and a
   assert.deepEqual(facts(r.calls), [{
     id: 'process-settlements:reread:pi_c:canceled:0', type: 'payment_intent.canceled', account_id: null,
     payload: { id: 'process-settlements:reread:pi_c:canceled:0', type: 'payment_intent.canceled', data: { object: {
-      id: 'pi_c', object: 'payment_intent', status: 'canceled', amount: 5150, amount_received: 0, currency: 'usd',
+      id: 'pi_c', object: 'payment_intent', status: 'canceled', amount: 5150, amount_received: 0, currency: 'usd', latest_charge: null,
     } } },
   }], 'a projection of the intent: never its client secret, never its metadata');
   assert.ok(!stored.body.includes('secret-for-the-test'));
@@ -310,7 +310,7 @@ test('R-F · succeeded, read back: the funded-after-void fact with the amount re
   });
   assert.deepEqual(steps(r.calls), ['cancel pi_s', 'read pi_s', 'fact process-settlements:reread:pi_s:succeeded:5150', 'apply process-settlements:reread:pi_s:succeeded:5150']);
   assert.deepEqual(facts(r.calls)[0].payload.data.object,
-    { id: 'pi_s', object: 'payment_intent', status: 'succeeded', amount: 5150, amount_received: 5150, currency: 'usd' });
+    { id: 'pi_s', object: 'payment_intent', status: 'succeeded', amount: 5150, amount_received: 5150, currency: 'usd', latest_charge: null });
   assert.equal(facts(r.calls)[0].type, 'payment_intent.succeeded');
   assert.deepEqual(records(r.calls), [], 'never stamped cancelled');
   assert.deepEqual(checks(r.calls), [], 'and not moved: the fact took the row out of the queue');
@@ -347,6 +347,15 @@ test('R-F · intentReading: the fact id carries the status and the amount; the w
   const long = intentReading('pi_a', { threw: new Error('x'.repeat(500)) }, 'read');
   assert.ok(long.answer.length <= 200 && long.answer.startsWith('read threw: x'));
   assert.equal(intentReading('pi_a', undefined, 'read').answer, 'read no status');
+});
+
+// S2 (Codex P1-01): a success recorded from a read-back must name its charge, or its payout waits for
+// ever (the transfer names the charge, source_transaction). The fact carries latest_charge, an id only.
+test('S2 · a succeeded intent read back carries its charge id (latest_charge) into the fact', () => {
+  const read = (extra) => intentReading('pi_a', { status: 200, body: intent('pi_a', 'succeeded', 5150, extra) }, 'read').event.payload.data.object;
+  assert.equal(read({ latest_charge: 'ch_a' }).latest_charge, 'ch_a', 'the charge that paid');
+  assert.equal(read({}).latest_charge, null, 'none read, none carried');
+  assert.equal(read({ latest_charge: { id: 'ch_a', object: 'charge' } }).latest_charge, null, 'an id only, never an object');
 });
 
 // ---------------------------------------------------------------------------

@@ -242,8 +242,9 @@ export const INTENT_OPEN_STATUSES = Object.freeze([
  * The fact's id is the re-read form the director accepted (M-M2-go 7, point 5),
  * process-settlements:reread:<object id>:<status>, with the value that can change while the intent and
  * its status are the same (2c, A4-04): amount_received. Stripe's event ids begin evt_. Its object is
- * a projection of the answer (id, object, status, amount, amount_received, currency): never the
- * client secret, nothing apply_payment_event does not read.
+ * a projection of the answer (id, object, status, amount, amount_received, currency, latest_charge):
+ * never the client secret, nothing apply_payment_event does not read. S2: latest_charge (an id only)
+ * is the charge a success recorded this way pays out from (payments.charge_ref).
  * @param {string} ref  the row's provider_ref
  * @param {{ status?: unknown, body?: unknown, threw?: unknown }} outcome
  * @param {'cancel' | 'read'} via  which call answered (only for the words)
@@ -277,8 +278,39 @@ export function intentReading(ref, outcome, via) {
     amount: Number.isInteger(body.amount) ? body.amount : null,
     amount_received: received,
     currency: typeof body.currency === 'string' ? body.currency : null,
+    latest_charge: typeof body.latest_charge === 'string' ? body.latest_charge : null,
   };
   return { state, event: { id, type, payload: { id, type, data: { object } } }, answer: `${via} ${http} ${state}` };
+}
+
+/** S2 (Codex P2-06): the dispute statuses under which the money stayed (the database's rule, payment_money_clear). */
+const DISPUTE_CLEAR_STATUSES = Object.freeze(['won', 'warning_closed']);
+
+/**
+ * S2 (Codex P2-06): what one read of Stripe's disputes of a transfer's charge proves
+ * (GET /v1/disputes?charge=<charge>&limit=100), before the transfer begins. The payout is clear only
+ * on one whole list (a 2xx object 'list', has_more false) in which every item is a dispute of this
+ * charge whose status is won or warning_closed; no dispute at all is clear. Everything else holds
+ * it: a dispute open, lost or prevented (one the app may not have recorded yet), an item of another
+ * charge or another object, more pages, any 4xx or 5xx, a throw or a timeout. PATHS READ: status,
+ * body.object, body.data, body.has_more, and each item's object, charge and status.
+ * @param {string} chargeRef  payments.charge_ref
+ * @param {{ status?: unknown, body?: unknown, threw?: unknown }} outcome
+ * @returns {{ clear: boolean, answer: string }}
+ */
+export function disputeListReading(chargeRef, outcome) {
+  const { status, body, threw } = isObject(outcome) ? outcome : {};
+  const held = (answer) => ({ clear: false, answer: `disputes ${answer}`.slice(0, 200) });
+  if (typeof chargeRef !== 'string' || chargeRef === '') return held('not read: no charge');
+  if (threw !== undefined && threw !== null) return held(`threw: ${describe(threw, 150)}`);
+  const http = Number.isInteger(status) ? status : 0;
+  if (!(http >= 200 && http < 300)) return held(http > 0 ? String(http) : 'no status');
+  if (!isObject(body) || body.object !== 'list' || !Array.isArray(body.data) || body.has_more !== false) {
+    return held(`${http}: not one whole list`);
+  }
+  const clear = body.data.every((d) => isObject(d) && d.object === 'dispute' && d.charge === chargeRef
+                                       && DISPUTE_CLEAR_STATUSES.includes(d.status));
+  return clear ? { clear: true, answer: `disputes ${http}` } : held(`${http}: a dispute of the charge is not won or closed`);
 }
 
 /**

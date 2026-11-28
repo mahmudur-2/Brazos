@@ -94,6 +94,8 @@ async function drain(world = () => undefined, turn = 0) {
       return Response.json({ ok: true, payment_id: id.startsWith('process-settlements:reread:') ? paymentOf.get(id.split(':')[2]) ?? null : PAY });
     }
     if (at.startsWith(`${DB}/rpc/`)) return Response.json(true);
+    // S2 (P2-06): the charge of a transfer has no dispute at Stripe.
+    if (at.startsWith(`${STRIPE}/v1/disputes?`)) return Response.json({ object: 'list', data: [], has_more: false });
     if (at === `${STRIPE}/v1/transfers`) return Response.json({ id: 'tr_t', amount: 500 });
     if (at === `${STRIPE}/v1/refunds`) return Response.json({ id: 're_t', amount: 700, status: 'succeeded' });
     if (at.startsWith(`${STRIPE}/v1/payment_intents/`)) return canceledIntent(at);
@@ -161,7 +163,7 @@ test('M2-1 · a pass that throws is the run\'s error, with its message', async (
   const r = await drain((call) => (call.url.startsWith(`${DB}/transfers_ready?`) ? new Response('down', { status: 503 }) : undefined));
   assert.equal(r.json.ok, false);
   assert.deepEqual(reports(r.calls).map((b) => b.p_error),
-    ['transfers: transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts&limit=25 failed: 503 down']);
+    ['transfers: transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts,charge_ref&limit=25 failed: 503 down']);
 });
 
 test('A14-F F2 · the account cleanup\'s own failures are the run\'s errors: the report carries them, after the money passes\' own', async () => {
@@ -171,7 +173,7 @@ test('A14-F F2 · the account cleanup\'s own failures are the run\'s errors: the
     const r = await drain((call) => (call.url.startsWith(`${DB}/transfers_ready?`) ? new Response('down', { status: 503 }) : undefined));
     assert.equal(r.json.ok, false);
     assert.deepEqual(reports(r.calls).map((b) => b.p_error),
-      [`transfers: transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts&limit=25 failed: 503 down; ${lines.join('; ')}`]);
+      [`transfers: transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts,charge_ref&limit=25 failed: 503 down; ${lines.join('; ')}`]);
     assert.deepEqual(r.json.errors.slice(1), lines);
   } finally {
     cleanupFailures = [];
@@ -194,7 +196,7 @@ test('M2-1 · every request, to the database and to the provider, carries a time
   const r = await drain((call) => {
     const at = call.url;
     if (call.method === 'HEAD') return new Response(null, { status: 200, headers: { 'content-range': '*/1' } });
-    if (at.startsWith(`${DB}/transfers_ready?`)) return Response.json([{ id: PAY2, payee_id: 'u1', transfer_cents: 500, transfer_attempts: 0 }]);
+    if (at.startsWith(`${DB}/transfers_ready?`)) return Response.json([{ id: PAY2, payee_id: 'u1', transfer_cents: 500, transfer_attempts: 0, charge_ref: 'ch_t' }]);
     if (at.startsWith(`${DB}/payment_accounts?`)) return Response.json([{ user_id: 'u1', stripe_account_id: 'acct_t' }]);
     // M2-2: one cancel proven by its own answer, one that is read and moved back.
     if (at.startsWith(`${DB}/intents_to_cancel?`)) return Response.json([{ id: 'pay-i', provider_ref: 'pi_x' }, { id: 'pay-k', provider_ref: 'pi_k' }]);
@@ -364,7 +366,7 @@ test('A5-05 · the report has its own absolute deadline; budget used up before t
 });
 
 test('A5-04 (ii, iii) · a long transfer queue can take one run, but the turn moves and the stall is the run\'s error', async () => {
-  const transfers = rowsOf(25, (i) => ({ id: uuid(i), payee_id: 'u1', transfer_cents: 500, transfer_attempts: 0 }));
+  const transfers = rowsOf(25, (i) => ({ id: uuid(i), payee_id: 'u1', transfer_cents: 500, transfer_attempts: 0, charge_ref: `ch_t${i}` }));
   const refunds = rowsOf(3, (i) => ({ id: uuid(100 + i), provider_ref: `pi_r${i}`, refund_cents: 700, refund_attempts: 0 }));
   const intents = rowsOf(3, (i) => ({ id: uuid(200 + i), provider_ref: `pi_c${i}` }));
   const world = (state) => (call) => {
@@ -375,18 +377,20 @@ test('A5-04 (ii, iii) · a long transfer queue can take one run, but the turn mo
     if (at.startsWith(`${DB}/payment_accounts?`)) return Response.json([{ user_id: 'u1', stripe_account_id: 'acct_t' }]);
     if (at.startsWith(`${DB}/refunds_ready?`)) return Response.json(refunds);
     if (at.startsWith(`${DB}/intents_to_cancel?`)) return Response.json(intents);
-    if (at.startsWith(`${STRIPE}/`)) state.clock += 5_000;
+    // S2: a transfer's two provider calls (the dispute read, the send) take 10 s each; the rest 5 s.
+    if (at.startsWith(`${STRIPE}/`)) state.clock += at.startsWith(`${STRIPE}/v1/disputes?`) || at === `${STRIPE}/v1/transfers` ? 10_000 : 5_000;
     return undefined;
   };
   const started = (r, prefix) => r.calls.filter((c) => c.url.startsWith(`${STRIPE}${prefix}`)).length;
   await withClock(async (state) => {
-    // Turn 0: payouts, transfers, refunds, intents, events. Transfers start every 5 s until their chain
-    // no longer fits; then the refunds and the cancels start none, and the report says so. The event
-    // scan's chain is shorter: it still reads.
+    // Turn 0: payouts, transfers, refunds, intents, events. Transfers start every 20 s (S2: the read
+    // of the charge's disputes and the send, 10 s each) until their chain no longer fits; then the
+    // refunds and the cancels start none, and the report says so. The event scan's chain is shorter:
+    // it still reads.
     const r = await drain(world(state), 0);
-    assert.equal(started(r, '/v1/transfers'), startsIn('transfers', 5_000));
+    assert.equal(started(r, '/v1/transfers'), startsIn('transfers', 20_000));
     assert.equal(started(r, '/v1/refunds'), 0);
-    assert.deepEqual(r.json.budget, { not_started: { payouts: 0, transfers: 25 - startsIn('transfers', 5_000), refunds: 0, intents: 0, events: 0 }, skipped: ['refunds', 'intents'] });
+    assert.deepEqual(r.json.budget, { not_started: { payouts: 0, transfers: 25 - startsIn('transfers', 20_000), refunds: 0, intents: 0, events: 0 }, skipped: ['refunds', 'intents'] });
     assert.deepEqual(reports(r.calls).map((b) => b.p_error),
       ['refunds: 3 ready, none started, the run had no time left; intents: 3 ready, none started, the run had no time left']);
   });
@@ -449,7 +453,7 @@ test('A5-04 (the critic\'s table), A9-05 · slow but successful database reads, 
     const counted = countOf({ transfers_due: 1, transfers_ready: 1, refunds_due: 1, refunds_ready: 1, intents_to_cancel: 1, payout_accounts_due: 1 })(call);
     if (counted) return counted;
     if (at.startsWith(`${DB}/payout_accounts_due?`)) return Response.json([{ user_id: 'u-w1', stripe_account_id: 'acct_w1', payouts_checked_at: null }]);
-    if (at.startsWith(`${DB}/transfers_ready?`)) return Response.json([{ id: PAY2, payee_id: 'u1', transfer_cents: 500, transfer_attempts: 0 }]);
+    if (at.startsWith(`${DB}/transfers_ready?`)) return Response.json([{ id: PAY2, payee_id: 'u1', transfer_cents: 500, transfer_attempts: 0, charge_ref: 'ch_t' }]);
     if (at.startsWith(`${DB}/payment_accounts?`)) return Response.json([{ user_id: 'u1', stripe_account_id: 'acct_t' }]);
     if (at.startsWith(`${DB}/intents_to_cancel?`)) return Response.json([{ id: 'pay-i', provider_ref: 'pi_x' }]);
     return oneRefund(call);
@@ -477,7 +481,9 @@ test('A5-04 (the critic\'s table), A9-05 · slow but successful database reads, 
   // A9-03 (a): the note's 6 s come first, so turn 0's second pass (transfers) no longer reaches its row.
   // A9-05: the cancels never fit at 6 s a call; the run's error names them in every run (above). On
   // turn 3 the time the cancels could not use goes to the payout read that follows them.
-  assert.deepEqual(tried, { payouts: 2, transfers: 1, refunds: 1, intents: 0 }, 'over four runs every queue but the cancels was tried');
+  // S2: a transfer's chain is four calls now (the read of its charge's disputes first), as long as the
+  // cancels': at 6 s a database call it fits in no run either, and every run names it (above).
+  assert.deepEqual(tried, { payouts: 2, transfers: 0, refunds: 1, intents: 0 }, 'over four runs every queue but the cancels and the transfers was tried');
 });
 
 test('A5-04 (ii) · rowOrder: the rows of a pass start from an offset that moves each time the pass goes first', () => {
@@ -705,7 +711,7 @@ const cutBody = (status) => new Response(new ReadableStream({
   },
 }), { status, headers: { 'content-type': 'application/json' } });
 const oneTransfer = (call) => {
-  if (call.url.startsWith(`${DB}/transfers_ready?`)) return Response.json([{ id: PAY, payee_id: W1, transfer_cents: 500, transfer_attempts: 0 }]);
+  if (call.url.startsWith(`${DB}/transfers_ready?`)) return Response.json([{ id: PAY, payee_id: W1, transfer_cents: 500, transfer_attempts: 0, charge_ref: 'ch_t' }]);
   if (call.url.startsWith(`${DB}/payment_accounts?`)) return Response.json([{ user_id: W1, stripe_account_id: 'acct_w1' }]);
   return undefined;
 };
@@ -997,13 +1003,14 @@ test('A12-02 · an unreadable page answer never counts as complete coverage: no 
 // second; the start seconds are read from the one table (CHAIN_CALLS), never typed here.
 // ---------------------------------------------------------------------------
 const oneTransfer9 = (call) => (call.url.startsWith(`${DB}/transfers_ready?`)
-  ? Response.json([{ id: PAY2, payee_id: 'u1', transfer_cents: 500, transfer_attempts: 0 }])
+  ? Response.json([{ id: PAY2, payee_id: 'u1', transfer_cents: 500, transfer_attempts: 0, charge_ref: 'ch_t' }])
   : call.url.startsWith(`${DB}/payment_accounts?`) ? Response.json([{ user_id: 'u1', stripe_account_id: 'acct_t' }]) : undefined);
 
 test('A9-05 · the one table: each start second is derived from it', () => {
-  assert.deepEqual(chainTable(), { payouts: 2, transfers: 3, refunds: 3, intents: 4, events: 2 });
+  // S2: a transfer's chain starts with the read of its charge's disputes.
+  assert.deepEqual(chainTable(), { payouts: 2, transfers: 4, refunds: 3, intents: 4, events: 2 });
   assert.deepEqual(Object.fromEntries(Object.keys(chainTable()).map((p) => [p, lastStart(p) / 1000])),
-    { payouts: 30, transfers: 20, refunds: 20, intents: 10, events: 30 }, 'the start second of each pass, as reported');
+    { payouts: 30, transfers: 10, refunds: 20, intents: 10, events: 30 }, 'the start second of each pass, as reported');
   const code = source.split('\n').filter((l) => !/^\s*(\/\/|\/\*\*|\*)/.test(l)).join('\n');
   assert.equal((code.match(/CHAIN_CALLS/g) ?? []).length, 3, 'defined once, read by mayStart and by the intent re-read');
   assert.doesNotMatch(source, /TRY_MS|startsBefore/, 'the one line for every pass is gone');
@@ -1130,4 +1137,67 @@ test('A5-04 (iv) · [static] the drain only calls the note: it never reads the t
   assert.equal((source.match(/noteReadyRows\(/g) ?? []).length, 2, 'defined once, called once');
   assert.match(source, /\n {2}const run = newRun\(\);\n(?: {2}\/\/[^\n]*\n)* {2}const noted = await noteReadyRows\(run\);\n/, 'called in the handler, right after the run is made, before the passes');
   assert.match(source, /runError\(noted \? \[\.\.\.errors, noted\] : errors, counts, run\.stalled\)/, 'its clause goes to the report only');
+});
+
+// ---------------------------------------------------------------------------
+// S2 (Codex P1-01, P2-06): the transfer names its own charge (source_transaction), so it is funded
+// from that charge and never from other customers' money; Stripe's own disputes of that charge are
+// read before the begin. A row with no charge recorded, or a list that does not clear it, is held:
+// no begin, no key spent, nothing sent; it waits in the queue (transfer_not_started after 1 hour).
+// ---------------------------------------------------------------------------
+const chargedTransfer = (charge) => (call) => {
+  if (call.url.startsWith(`${DB}/transfers_ready?`)) return Response.json([{ id: PAY, payee_id: W1, transfer_cents: 500, transfer_attempts: 0, charge_ref: charge }]);
+  if (call.url.startsWith(`${DB}/payment_accounts?`)) return Response.json([{ user_id: W1, stripe_account_id: 'acct_w1' }]);
+  return undefined;
+};
+const begins = (calls) => calls.filter((c) => c.url === `${DB}/rpc/settlement_send_begin`).length;
+const sends = (calls) => calls.filter((c) => c.url === `${STRIPE}/v1/transfers`);
+const disputeReads = (calls) => calls.filter((c) => c.url.startsWith(`${STRIPE}/v1/disputes?`));
+
+test('S2 · P1-01: the transfer names its charge; a row without one is not sent', async () => {
+  const r = await drain(chargedTransfer('ch_t'));
+  assert.equal(sends(r.calls).length, 1);
+  const fields = new URLSearchParams(sends(r.calls)[0].body);
+  assert.equal(fields.get('source_transaction'), 'ch_t', 'the transfer is funded from its own charge');
+  assert.deepEqual([fields.get('amount'), fields.get('currency'), fields.get('destination'), fields.get('metadata[payment_id]')],
+    ['500', 'usd', 'acct_w1', PAY], 'the rest of the request as before');
+  assert.match(source, /`transfers_ready\?select=id,payee_id,transfer_cents,transfer_attempts,charge_ref&limit=\$\{QUEUE_LIMIT\}`/, 'the queue read names the charge');
+  for (const charge of [null, '']) {
+    const held = await drain(chargedTransfer(charge));
+    assert.equal(disputeReads(held.calls).length, 0, `charge ${JSON.stringify(charge)}: nothing to read`);
+    assert.equal(begins(held.calls), 0, `charge ${JSON.stringify(charge)}: no begin, no key spent`);
+    assert.equal(sends(held.calls).length, 0, `charge ${JSON.stringify(charge)}: nothing sent`);
+    assert.deepEqual(held.json.transfers, { attempted: 0, succeeded: 0, deferred: 0, failed: 0, defects: 0, blocked: 1 }, `charge ${JSON.stringify(charge)}`);
+  }
+});
+
+test('S2 · P2-06: a dispute Stripe has and the app has not recorded holds the payout before the begin', async () => {
+  const withDisputes = (answer) => (call) => chargedTransfer('ch_t')(call)
+    ?? (call.url.startsWith(`${STRIPE}/v1/disputes?`) ? answer() : undefined);
+  const list = (...statuses) => () => Response.json({ object: 'list', has_more: false,
+    data: statuses.map((status, i) => ({ id: `dp_${i}`, object: 'dispute', charge: 'ch_t', status })) });
+  for (const [label, answer] of [
+    ['an open dispute', list('needs_response')],
+    ['an open inquiry', list('warning_needs_response')],
+    ['a lost dispute', list('lost')],
+    ['a won dispute beside an open one', list('won', 'under_review')],
+    ['a 500', () => Response.json({ error: { type: 'api_error', message: 'x' } }, { status: 500 })],
+    ['a body cut by the timeout', () => cutBody(200)],
+  ]) {
+    const r = await drain(withDisputes(answer));
+    const read = disputeReads(r.calls);
+    assert.equal(read.length, 1, `${label}: Stripe's disputes of the charge are read`);
+    assert.equal(read[0].method, 'GET', label);
+    assert.deepEqual([...new URL(read[0].url).searchParams], [['charge', 'ch_t'], ['limit', '100']], `${label}: by the row's charge, one whole page`);
+    assert.equal(begins(r.calls), 0, `${label}: no begin, no key spent`);
+    assert.equal(sends(r.calls).length, 0, `${label}: nothing sent`);
+    assert.deepEqual(r.json.transfers, { attempted: 0, succeeded: 0, deferred: 0, failed: 0, defects: 0, blocked: 1 }, label);
+  }
+  for (const [label, answer] of [['no dispute', list()], ['won', list('won')], ['an inquiry closed', list('warning_closed')]]) {
+    const r = await drain(withDisputes(answer));
+    assert.equal(sends(r.calls).length, 1, `${label}: sent`);
+    const order = r.calls.filter((c) => c.url.startsWith(`${STRIPE}/v1/disputes?`) || c.url === `${DB}/rpc/settlement_send_begin` || c.url === `${STRIPE}/v1/transfers`)
+      .map((c) => (c.url.includes('/v1/disputes?') ? 'read' : c.url.endsWith('settlement_send_begin') ? 'begin' : 'send'));
+    assert.deepEqual(order, ['read', 'begin', 'send'], `${label}: the read comes before the begin`);
+  }
 });

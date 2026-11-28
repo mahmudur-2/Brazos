@@ -7,6 +7,7 @@ import {
   settlementKey,
   settlementVerdict,
 } from '../supabase/functions/process-settlements/classify.mjs';
+import * as classify from '../supabase/functions/process-settlements/classify.mjs';
 
 // ---------------------------------------------------------------------------
 // lean B16 / B17 — docs/critical/money-safety.md
@@ -196,7 +197,7 @@ test('10 · every verdict has the same shape', () => {
 // ---------------------------------------------------------------------------
 test('11 · each pass begins before it posts and writes back after, with the attempt it read; no money decision, no RPC argument, no Stripe request and no idempotency key reads the drain\'s clock: its one clock read chooses the order of rows', () => {
   const src = readFileSync(new URL('../supabase/functions/process-settlements/index.ts', import.meta.url), 'utf8');
-  assert.match(src, /^import \{ accountReading, eventListReading, intentReading, refundFailedEvent, rowOrder, SCANNED_EVENT_TYPES, settlementKey, settlementVerdict, turnOrder \} from '\.\/classify\.mjs';$/m);
+  assert.match(src, /^import \{ accountReading, disputeListReading, eventListReading, intentReading, refundFailedEvent, rowOrder, SCANNED_EVENT_TYPES, settlementKey, settlementVerdict, turnOrder \} from '\.\/classify\.mjs';$/m);
   const one = src.indexOf('// Pass one:');
   const two = src.indexOf('// Pass two:');
   const serve = src.indexOf('Deno.serve(');
@@ -319,4 +320,44 @@ test('12 · the column grant covers every payment select of the app and of build
     }
   }
   assert.ok(!selects.some(([, list]) => list.trim() === '*'), 'no app read selects *');
+});
+
+// ---------------------------------------------------------------------------
+// S2 (Codex P2-06): Stripe's own disputes of a transfer's charge, read before the transfer begins.
+// Only one whole list in which every dispute of this charge is won or warning_closed (the database's
+// own rule, apply_payment_event and payment_money_clear) clears the payout; every other answer holds it.
+// ---------------------------------------------------------------------------
+test('S2 · disputeListReading: only a whole list whose disputes of this charge are all won or warning_closed clears the payout', () => {
+  const { disputeListReading } = classify;
+  const list = (data, hasMore = false) => answer(200, { object: 'list', data, has_more: hasMore });
+  const dispute = (status, charge = 'ch_s2') => ({ id: `dp_${status}`, object: 'dispute', charge, status });
+  for (const [label, outcome] of [
+    ['no dispute', list([])],
+    ['won', list([dispute('won')])],
+    ['an inquiry closed', list([dispute('warning_closed')])],
+    ['won and an inquiry closed', list([dispute('won'), dispute('warning_closed')])],
+  ]) assert.equal(disputeListReading('ch_s2', outcome).clear, true, label);
+  for (const [label, outcome] of [
+    ['needs_response', list([dispute('needs_response')])],
+    ['an inquiry open', list([dispute('warning_needs_response')])],
+    ['an inquiry under review', list([dispute('warning_under_review')])],
+    ['under_review', list([dispute('under_review')])],
+    ['an appeal', list([dispute('appeal_under_review')])],
+    ['lost', list([dispute('lost')])],
+    ['prevented', list([dispute('prevented')])],
+    ['won beside an open one', list([dispute('won'), dispute('needs_response')])],
+    ['a dispute of another charge', list([dispute('won', 'ch_other')])],
+    ['not a dispute object', list([{ id: 'x', object: 'charge', charge: 'ch_s2', status: 'won' }])],
+    ['more pages', list([], true)],
+    ['has_more missing', answer(200, { object: 'list', data: [] })],
+    ['not a list', answer(200, { object: 'dispute' })],
+    ['a 400', refusal(400, 'resource_missing', 'x')],
+    ['a 429', answer(429, {})],
+    ['a 500', answer(500, {})],
+    ['a throw', { threw: new Error('network down') }],
+    ['nothing', undefined],
+  ]) assert.equal(disputeListReading('ch_s2', outcome).clear, false, label);
+  assert.equal(disputeListReading('', list([])).clear, false, 'no charge, no proof');
+  assert.equal(disputeListReading('ch_s2', list([dispute('needs_response')])).answer, 'disputes 200: a dispute of the charge is not won or closed');
+  assert.ok(disputeListReading('ch_s2', { threw: new Error('x'.repeat(500)) }).answer.length <= 200, 'the words are bounded');
 });

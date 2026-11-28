@@ -248,7 +248,7 @@ test('13 · the drain (raw text): refunds_due select names refund_attempts, both
   // drain could never act on (20261003000000_settlement_queue_ready.sql) — so blocked rows at the
   // head of a queue cannot hide payable rows behind them; blocked is reported queue-wide.
   assert.match(src, /refunds_ready\?select=id,provider_ref,refund_cents,refund_attempts&/, 'refunds_ready select names refund_attempts');
-  assert.match(src, /transfers_ready\?select=id,payee_id,transfer_cents,transfer_attempts&/, 'transfers_ready select still names transfer_attempts');
+  assert.match(src, /transfers_ready\?select=id,payee_id,transfer_cents,transfer_attempts,charge_ref&/, 'transfers_ready select still names transfer_attempts (and, S2, the charge)');
   assert.doesNotMatch(src, /transfers_due\?select|refunds_due\?select/, 'the drain no longer pages the complete queues');
   // A5-04 (i): the counts are read after the rows (with the run handed down, A5-05) and added.
   assert.equal((src.match(/counts\.blocked \+= await countBlocked\(run, 'transfers_due', 'transfers_ready'\);/g) ?? []).length, 2, 'pass one reports blocked = due − ready (also with no row read)');
@@ -290,7 +290,7 @@ test('13 · the drain (raw text): refunds_due select names refund_attempts, both
 
   // The classifier is the sibling this file executes, imported by relative
   // path, and it is what decides the next step.
-  assert.match(src, /^import \{ accountReading, eventListReading, intentReading, refundFailedEvent, rowOrder, SCANNED_EVENT_TYPES, settlementKey, settlementVerdict, turnOrder \} from '\.\/classify\.mjs';$/m, 'classify.mjs is imported by relative path');
+  assert.match(src, /^import \{ accountReading, disputeListReading, eventListReading, intentReading, refundFailedEvent, rowOrder, SCANNED_EVENT_TYPES, settlementKey, settlementVerdict, turnOrder \} from '\.\/classify\.mjs';$/m, 'classify.mjs is imported by relative path');
   assert.equal(src.match(/^import .* from '\.\/classify\.mjs';$/gm).length, 1, 'in one import');
   assert.match(src, /const verdict = settlementVerdict\(kind, outcome\);/, 'and its verdict is the one the drain acts on');
   assert.match(src, /p_next: verdict\.next, p_error: verdict\.message/, 'the next step comes from the verdict, never from the drain');

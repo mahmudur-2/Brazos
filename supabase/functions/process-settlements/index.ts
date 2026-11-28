@@ -122,7 +122,7 @@
 import { runAccountCleanups } from '../_shared/accountCleanup.ts';
 import { notConfigured, requireServiceRole, SECRET_KEY, serviceHeaders } from '../_shared/serviceAuth.ts';
 import { classifyAccount } from '../connect-status/classify.mjs';
-import { accountReading, eventListReading, intentReading, refundFailedEvent, rowOrder, SCANNED_EVENT_TYPES, settlementKey, settlementVerdict, turnOrder } from './classify.mjs';
+import { accountReading, disputeListReading, eventListReading, intentReading, refundFailedEvent, rowOrder, SCANNED_EVENT_TYPES, settlementKey, settlementVerdict, turnOrder } from './classify.mjs';
 
 const STRIPE_API = 'https://api.stripe.com';
 
@@ -180,11 +180,12 @@ const TURN_MS = 300_000;
 
 /**
  * A9-05, the one table: per pass, the calls of its accepted chain, each at its full REQUEST_TIMEOUT_MS.
- * payouts: the account read, record_payout_check. transfers and refunds: settlement_send_begin, the
- * send, record_settlement_sent. intents: the cancel, the fact stored, applied, record_intent_cancel.
+ * payouts: the account read, record_payout_check. transfers: the read of the charge's disputes (S2),
+ * settlement_send_begin, the send, record_settlement_sent. refunds: settlement_send_begin, the send,
+ * record_settlement_sent. intents: the cancel, the fact stored, applied, record_intent_cancel.
  * events: the event stored, applied.
  */
-const CHAIN_CALLS: Record<PassName, number> = { payouts: 2, transfers: 3, refunds: 3, intents: 4, events: 2 };
+const CHAIN_CALLS: Record<PassName, number> = { payouts: 2, transfers: 4, refunds: 3, intents: 4, events: 2 };
 
 // A5 point 10: the event scan's window (one hour of Stripe's event times before the newest listed
 // event), its page size, and its pages a run (300 events at most). The webhook's own bound on applies:
@@ -334,6 +335,7 @@ type TransferRow = {
   payee_id: string;
   transfer_cents: number | null;
   transfer_attempts: number | null;
+  charge_ref: string | null;
 };
 
 type RefundRow = {
@@ -702,7 +704,7 @@ async function runTransfers(run: Run): Promise<Tally> {
   // after the rows (A5-04 i), so it never takes the time of the first row.
   const rows = rowOrder(run.turn, PASS_NAMES.length, await getRows<TransferRow>(
     run,
-    `transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts&limit=${QUEUE_LIMIT}`
+    `transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts,charge_ref&limit=${QUEUE_LIMIT}`
   ));
   if (rows.length === 0) {
     counts.blocked += await countBlocked(run, 'transfers_due', 'transfers_ready');
@@ -757,6 +759,26 @@ async function runTransfers(run: Run): Promise<Tally> {
         continue;
       }
 
+      // S2 (Codex P1-01): the transfer names the charge that paid this row (source_transaction), so
+      // Stripe funds it from that charge, never from other customers' money. A row with no charge
+      // recorded is never sent: it waits here, before any provider call, and after 1 hour it is on
+      // the owner's list (transfer_not_started).
+      if (!row.charge_ref) {
+        counts.blocked++;
+        console.error(`process-settlements: payment ${row.id} has no charge recorded (payments.charge_ref), left in the queue`);
+        continue;
+      }
+      // S2 (Codex P2-06): Stripe's own disputes of that charge, read before the begin: a dispute the
+      // app has not recorded yet holds the transfer, and so does an answer that proves nothing
+      // (disputeListReading, classify.mjs). Nothing begun, no key spent; the next tick reads again.
+      const disputes = disputeListReading(row.charge_ref,
+        await stripeRead(run, `/v1/disputes?charge=${encodeURIComponent(row.charge_ref)}&limit=100`));
+      if (!disputes.clear) {
+        counts.blocked++;
+        console.error(`process-settlements: payment ${row.id}: ${disputes.answer}, left in the queue`);
+        continue;
+      }
+
       // 1. BEGIN. The database checks the row is still ready for THIS attempt
       // and starts the attempt's 23-hour clock on its first use.
       const begun = await beginSend(run, 'transfer', row.id, attempt, amount);
@@ -781,6 +803,7 @@ async function runTransfers(run: Run): Promise<Tally> {
           amount: String(amount),
           currency: 'usd',
           destination,
+          source_transaction: row.charge_ref,
           'metadata[payment_id]': row.id,
         },
         settlementKey('transfer', row.id, attempt)

@@ -95,8 +95,8 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
 - A notification tapped from Messages, Discover or Profile still opens its job in My Jobs: the E5 fix
   (`c88cecf`) opens it in place only from the Home tab, whose stacks register the job screens.
 - Tell the workers who bid when a job closes: a design answer, not made in the 2026-11-11 run.
-- Send transfers with source_transaction (the charge id, PaymentIntent.latest_charge, stored at
-  funding) so Stripe caps each transfer at its charge; verify in Stripe test mode.
+- Verify in Stripe test mode that a payout names its charge (source_transaction, sent since S2,
+  2026-11-28): one staging test payout, then the transfer's source charge in the Stripe dashboard.
 - A database rule "no account without a sign-in phone" (B12, part 2): it needs a new migration that
   replaces `handle_new_user`, and changes in `supabase/seed.sql`, `supabase/tests/_helpers.sql` and
   the tests that create email-only users.
