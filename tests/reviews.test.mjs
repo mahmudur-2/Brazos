@@ -50,5 +50,5 @@ test('the reliability signal is counted and honest', async () => {
 
 test('review ordering stays as Phase 6 left it', async () => {
   const reviewAndTip = await read('screens/ReviewAndTipScreen.tsx');
-  assert.match(reviewAndTip, /payment && !released/);
+  assert.match(reviewAndTip, /payment && isHeld\(payment\) && !releaseRequested/);
 });

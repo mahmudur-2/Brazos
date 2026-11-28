@@ -22,11 +22,9 @@
  *   2. NO TIMING PROMISE beyond the app's own release clock. The client holds
  *      no payout-schedule data (payment_accounts carries none), so a
  *      bank-arrival estimate would be invented — SKIPPED by decision
- *      (docs/BACKLOG.md). The bank leg is stated as a direction and never as
- *      a date: the sentence the database's own release notification already
- *      sends a card-path payee (20260910000000_settlement_schedules.sql,
- *      notify_on_payment_release — "Neither sentence carries a dollar amount,
- *      and the live one promises no timing").
+ *      (docs/BACKLOG.md). A2 (P8-12): no bank leg is stated at all: the app
+ *      receives no bank payout event, so a released row says only that it
+ *      was sent to the payout account.
  */
 
 export type EarningsRowFacts = {
@@ -50,6 +48,9 @@ export type EarningsRowFacts = {
   /** Codex R7-A3, R8-A1: lib/paymentRules.ts isPayoutOnItsWay (the database's fact), asked by the caller
    *  the same way. Without it an approved row, a tip or a kept fee says only that it is held and not sent. */
   payoutOnItsWay?: boolean;
+  /** A2 (P8-15): lib/paymentRules.ts isRefundFailed and isRefundArranged, asked by the caller. */
+  refundFailed?: boolean;
+  refundArranged?: boolean;
 };
 
 export type EarningsFormatters = {
@@ -76,6 +77,9 @@ export function earningsRowMeta(
         : 'Cancellation fee — on its way to you';
     }
     if (!refunded) return 'Held — waiting on a decision';
+    // A2 (P8-15): a failed refund, then its arrangement, before the queued amount.
+    if (row.refundFailed) return 'Refund to the customer didn’t go through — Brazos will arrange it';
+    if (row.refundArranged) return 'Refunded to the customer another way';
     if (row.status === 'held') return 'Refund on its way to the customer';
     return row.status === 'partially_refunded' ? 'Partly refunded to the customer' : '';
   }
@@ -115,7 +119,8 @@ export function earningsRowMeta(
     const base = (
       row.release_reason === 'auto_approved' ? `Released (auto) ${when}` : `Released ${when}`
     ).trimEnd();
-    return `${base} — on its way to your bank`;
+    // A2 (P8-12): the transfer reached the payout account; the app has no bank payout event.
+    return `${base} — sent to your payout account`;
   }
 
   if (row.status === 'paid_out') {

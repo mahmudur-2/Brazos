@@ -40,12 +40,15 @@ export function cardLabel(card: Pick<SavedCard, 'brand' | 'last4'>): string {
   return `${brand} ···· ${card.last4}`;
 }
 
-function cardsFrom(raw: unknown): SavedCard[] {
+/** A2 (P8-19): null when the list, or any card in it, cannot be read: that is never "no card". */
+function cardsFrom(raw: unknown): SavedCard[] | null {
   const list = (raw as { cards?: unknown } | null)?.cards;
-  if (!Array.isArray(list)) return [];
-  return list
+  if (!Array.isArray(list)) return null;
+  const readable = list
     .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object')
-    .filter((c) => typeof c.id === 'string' && typeof c.brand === 'string' && /^\d{4}$/.test(String(c.last4 ?? '')))
+    .filter((c) => typeof c.id === 'string' && typeof c.brand === 'string' && /^\d{4}$/.test(String(c.last4 ?? '')));
+  if (readable.length !== list.length) return null;
+  return readable
     .map((c) => ({
       id: c.id as string,
       brand: c.brand as string,
@@ -95,7 +98,9 @@ async function invoke(
 /** The caller's saved cards, most recent first. */
 export async function listSavedCards(): Promise<{ data: SavedCard[]; error: { message: string } | null }> {
   const { data, error } = await invoke({ action: 'list' });
-  return { data: error ? [] : cardsFrom(data), error };
+  if (error) return { data: [], error };
+  const cards = cardsFrom(data);
+  return cards ? { data: cards, error: null } : { data: [], error: { message: 'Could not reach your cards right now.' } };
 }
 
 /** Detaches one of the caller's own cards from the provider's customer. */

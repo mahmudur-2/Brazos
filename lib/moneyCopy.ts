@@ -136,8 +136,8 @@ export function paymentCaption(facts: PaymentCaptionFacts, viewer: MoneyViewer):
       // Codex R11-A2: a refund of it failed (the customer read that above): approval sends the worker nothing.
       if (!customer && (facts.refundFailed || facts.refundArranged)) return HELD_IN_PROTECTION;
       return customer
-        ? `${HELD_IN_PROTECTION} — released when you approve`
-        : `${HELD_IN_PROTECTION} — yours when the customer approves`;
+        ? `${HELD_IN_PROTECTION} — released when the work is approved`
+        : `${HELD_IN_PROTECTION} — yours when the work is approved`;
     case 'released':
       return customer ? 'Paid' : 'You received';
     case 'paid_out':
@@ -166,7 +166,7 @@ export const CANCELLATION_DISCLOSURE =
 
 /** A2 — the honest line beside the checkout total: held, not insured. */
 export const PAYMENT_HELD_NOT_INSURANCE =
-  'Your payment is held until you approve the work. It is not insurance.';
+  'Your payment is held until the work is approved. It is not insurance.';
 
 /* ------------------------------------------------------------------------- *
  * A1 — THE CANCEL CONFIRMS. What each party is told, in money, before they

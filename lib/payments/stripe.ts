@@ -43,6 +43,7 @@ import {
   classifySheetError,
   extractInvokeError,
   readJobCheckoutResponse,
+  SHEET_FAILED_FALLBACK,
   type CheckoutSession,
   type InvokeErrorLike,
   type JobCheckoutResult,
@@ -430,6 +431,8 @@ export async function presentCheckoutSheet(session: CheckoutSession): Promise<Sh
   if (!stripe || !(await ensureInitialised())) {
     return { outcome: 'failed', error: { message: STRIPE_UNAVAILABLE_MESSAGE } };
   }
+  // A2 (P8-10): once the sheet is shown, a throw cannot prove nothing was charged.
+  let shown = false;
   try {
     const initialisedSheet = await initSheetWithin(stripe, {
       merchantDisplayName: STRIPE_MERCHANT_DISPLAY_NAME,
@@ -444,6 +447,7 @@ export async function presentCheckoutSheet(session: CheckoutSession): Promise<Sh
         ? { outcome: 'dismissed', error: null }
         : { outcome: 'failed', error: { message: userMessage(classified.message) } };
     }
+    shown = true;
     const presented = await stripe.presentPaymentSheet();
     if (presented.error) {
       const classified = classifySheetError(presented.error);
@@ -453,6 +457,6 @@ export async function presentCheckoutSheet(session: CheckoutSession): Promise<Sh
     }
     return { outcome: 'completed', error: null };
   } catch {
-    return { outcome: 'failed', error: { message: SHEET_UNSHOWN_MESSAGE } };
+    return { outcome: 'failed', error: { message: shown ? SHEET_FAILED_FALLBACK : SHEET_UNSHOWN_MESSAGE } };
   }
 }

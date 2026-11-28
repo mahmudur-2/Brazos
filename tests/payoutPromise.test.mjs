@@ -139,7 +139,6 @@ const CENSUS = [
     re: /if \(!row\.release_requested_at \|\| !row\.payoutOnItsWay\) return 'Held — not sent yet'; return row\.waitingOnPayoutSetup \? 'Waiting on your payout setup' : 'On its way to you';/ },
   { file: 'lib/earningsCopy.ts', hits: 2, why: `${UNDER_RULE} (payoutOnItsWay, asked by the caller: pinned below)`,
     re: /if \(row\.release_requested_at\) \{ if \(!row\.payoutOnItsWay\) return 'Held — not sent yet'; return row\.waitingOnPayoutSetup \? 'Approved — waiting on your payout setup' : 'Approved — payout on its way'; \}/ },
-  { file: 'lib/earningsCopy.ts', hits: 1, why: 'released: the transfer landed', re: /return `\$\{base\} — on its way to your bank`;/ },
   // Codex R12-A1: the clock's sentences. The time is the caller's argument, null where a refund failure
   // is recorded: every releaseDeadlineMs( call asks the predicate (the clock scan in R11-A2's test).
   { file: 'lib/earningsCopy.ts', hits: 0, why: 'the Earnings clock: no deadline, no time',
@@ -149,7 +148,7 @@ const CENSUS = [
   { file: 'lib/liveJobStatus.ts', hits: 0, why: 'the card’s detail: no deadline, no time',
     re: /: releasesAt \? `approve, or it releases \$\{releasesAt\}` : 'approve the work',/ },
   { file: 'lib/moneyCopy.ts', hits: 0, why: 'held before approval: the worker’s line asks both refund facts here; the customer’s failure captions open the function (executed: rows 14a, 14c)',
-    re: /if \(!customer && \(facts\.refundFailed \|\| facts\.refundArranged\)\) return HELD_IN_PROTECTION; return customer \? `\$\{HELD_IN_PROTECTION\} — released when you approve` : `\$\{HELD_IN_PROTECTION\} — yours when the customer approves`;/ },
+    re: /if \(!customer && \(facts\.refundFailed \|\| facts\.refundArranged\)\) return HELD_IN_PROTECTION; return customer \? `\$\{HELD_IN_PROTECTION\} — released when the work is approved` : `\$\{HELD_IN_PROTECTION\} — yours when the work is approved`;/ },
   // Not money.
   { file: 'screens/EmailSignInScreen.tsx', hits: 1, why: 'a reset link', re: /a reset link is on its way\./ },
   { file: 'screens/PostJobScreen.tsx', hits: 1, why: 'a job request', re: /'Your request is on its way\.'/ },
@@ -182,7 +181,7 @@ const NO_PROMISE = {
     ['C', 'no protected payment: nothing to release until checkout finishes (no refund of it can have failed)', /^(The payment is authorized — not charged — but checkout never finished, so there is nothing to release yet\. Finish checkout to protect the funds; approval releases them afterwards\.|This job finished without a protected payment, so there is nothing to release yet — the worker can’t be paid until the payment is protected and then released\.|This job finished without a protected payment, so there is nothing to release — you can still review the work from the job screen\.)$/],
   ],
   'screens/CheckoutScreen.tsx': [
-    ['C', 'before the charge: released only after approval or the clock (no refund of it can have failed)', /^(happens only after you approve the completed work — or automatically 72 hours after you’re told the work is complete \(7 days after the work is marked complete at the latest\) if you don’t respond\. Reporting an issue holds the funds instead\.|\$\{cardLabel\(savedCard\)\} is charged the all-in total now\. Once the payment confirms, the funds are held in protection until you approve the finished work — releasing them is a separate, deliberate step after the job is done\.|Your card is charged the all-in total now, through the secure payment sheet\. Once the payment confirms, the funds are held in protection until you approve the finished work — releasing them is a separate, deliberate step after the job is done\.)$/],
+    ['C', 'before the charge: released only after approval or the clock (no refund of it can have failed)', /^(happens only after you approve the completed work — or automatically 72 hours after you’re told the work is complete \(7 days after the work is marked complete at the latest\) if you don’t respond\. Reporting an issue holds the funds instead\.|\$\{cardLabel\(savedCard\)\} is charged the all-in total now\. Once the payment confirms, the funds are held in protection until the finished work is approved — by you, or automatically if you don’t respond\.|Your card is charged the all-in total now, through the secure payment sheet\. Once the payment confirms, the funds are held in protection until the finished work is approved — by you, or automatically if you don’t respond\.)$/],
   ],
   'screens/ClientJobDetailScreen.tsx': [
     ['C', 'no protected payment: the worker is paid only once it is protected and released', /^The work is finished, but the worker can’t be paid until the payment is protected and then released\.$/],
@@ -195,12 +194,12 @@ const NO_PROMISE = {
     ['F', 'the totals: released, transferred', /^(Released to you|Transferred to you)$/],
   ],
   'screens/EmailSignInScreen.tsx': [['N', 'a reset link', /^If an account uses \$\{trimmedEmail\}, a reset link is on its way\. Open it on this phone to set a new password\.$/]],
-  'screens/JobConfirmedScreen.tsx': [['C', 'just hired: held until approved, nothing released', /^(\$\{workerName\} is hired and your payment is protected\. Funds stay held until the work is done and approved — nothing has been released\.|Your card was charged\. Nothing reaches the worker until you approve the finished work\.)$/]],
+  'screens/JobConfirmedScreen.tsx': [['C', 'just hired: held until approved, nothing released', /^(\$\{workerName\} is hired and your payment is protected\. Funds stay held until the work is done and approved — nothing has been released\.|Your card was charged\. Nothing reaches the worker until the finished work is approved\.)$/]],
   'screens/MyJobsHubScreen.tsx': [['G', 'a section’s empty line', /^Work you’ve submitted for approval lands here until funds release\.$/]],
   'screens/PayoutsScreen.tsx': [['G', 'the payout account and how payouts work', /^(Payments aren’t available right now, so there is no payout account to set up\.|The payment provider needs an email address for your payout account\.|Could not (start|open) payout setup|Payouts are on the card path only|Refresh payout status|PAYOUT STATUS|Email address for your payout account|How payouts work|Approved payments transfer on their own|when a customer approves your finished work, the payment is released and transferred to you on the provider’s schedule\.|there is nothing to trigger\. Earnings shows each payment as held, released and transferred as it happens\.)$/]],
   'screens/PostJobScreen.tsx': [['N', 'a job request', /^Your request is on its way\.$/]],
   'screens/ProfileScreen.tsx': [['N', 'a menu row', /^Earnings & Payouts$/]],
-  'screens/ReviewAndTipScreen.tsx': [['F', 'released', /^(Released automatically\.|Released on your approval\.)$/]],
+  'screens/ReviewAndTipScreen.tsx': [['F', 'released', /^(Released automatically\.|Released by a Brazos decision\.|Released on your approval\.)$/]],
   'screens/VerifyPhoneScreen.tsx': [['N', 'a sign-in code', /^A new code is on its way\. The previous one no longer works\.$/]],
   'screens/WorkerHomeScreen.tsx': [['N', 'the job feed', /^No open jobs right now — new jobs appear here automatically as customers post them\.$/]],
   'screens/WorkerJobScreen.tsx': [
@@ -212,7 +211,7 @@ const NO_PROMISE = {
   'components/DraftCard.tsx': [['N', 'a draft job', /^(Resumes your unpublished job|Resume where you left off — workers can’t see it until you publish\.)$/]],
   'lib/earningsCopy.ts': [
     ['N', 'a refund going home', /^Refund on its way to the customer$/],
-    ['F', 'released or transferred', /^(Released \(auto\) \$\{when\}|Released \$\{when\}|\$\{base\} — on its way to your bank|Transferred \$\{row\.paid_out_at \? f\.timeAgo\(row\.paid_out_at\) : ''\})$/],
+    ['F', 'released or transferred', /^(Released \(auto\) \$\{when\}|Released \$\{when\}|\$\{base\} — sent to your payout account|Transferred \$\{row\.paid_out_at \? f\.timeAgo\(row\.paid_out_at\) : ''\})$/],
   ],
   'lib/jobLifecycle.ts': [['C', 'an open issue: release is frozen while it is open', /^Issue reported — release is frozen$/]],
   // B6: the owner's own decision, asked before it is sent (the server says whether the side is open).
@@ -358,12 +357,12 @@ test('R7-A3 · [static] without the approved card, the review stays one tap away
   assert.match(detail, /const releaseRequested = !!payment && isReleaseRequested\(payment\);/);
   assert.match(
     detail,
-    /case 'completed': return payment && \(isReleased\(payment\) \|\| releaseRequested\) \? \{ label: reviewedByMe === true \? 'See Your Review' : stripe \|\| !isReleased\(payment\) \? 'Leave a Review' : 'Review & Tip', onPress: \(\) => navigation\.navigate\('ReviewAndTip', \{ job \}\), \} : null;/,
+    /case 'completed': return payment && \(isReleased\(payment\) \|\| releaseRequested \|\| payment\.status === 'refunded' \|\| payment\.status === 'partially_refunded'\) \? \{ label: reviewedByMe === true \? 'See Your Review' : stripe \|\| !isReleased\(payment\) \? 'Leave a Review' : 'Review & Tip', onPress: \(\) => navigation\.navigate\('ReviewAndTip', \{ job \}\), \} : null;/,
     'an approved row, a refund queued or not, keeps its review button ("See Your Review" once one is left, A5)'
   );
   const review = code('screens/ReviewAndTipScreen.tsx');
   assert.match(review, /const releaseRequested = !!payment && isReleaseRequested\(payment\);/);
-  assert.match(review, /: payment && !released && !releaseRequested \? \{ kind: 'empty' as const, title: 'Approve the work first',/, 'the review opens on an approved row');
+  assert.match(review, /: payment && isHeld\(payment\) && !releaseRequested \? \{ kind: 'empty' as const, title: 'Approve the work first',/, 'the review opens on an approved row');
   // Executed on Codex's row and on Failure A: approved, so the button shows and the gate lets the review through.
   assert.equal(isReleaseRequested(ROWS['11 refund queued, no fee']), true);
   assert.equal(isReleaseRequested(ROWS['05 open issue after approval (Failure A)']), true);
@@ -457,11 +456,11 @@ const SHOWN = {
   '08 attempt stopped': ['Approved — on its way to Sam', 'Approved — on its way to you', 'Approved — waiting on your payout setup', 'Approved — payout on its way', 'Approved — waiting on your payout setup', true],
   '08b attempt past 23 hours, no answer': ['Approved — on its way to Sam', 'Approved — on its way to you', 'Approved — waiting on your payout setup', 'Approved — payout on its way', 'Approved — waiting on your payout setup', true],
   '09a sent, answer lost, transfer.created not applied': ['Approved — on its way to Sam', 'Approved — on its way to you', 'Approved — waiting on your payout setup', 'Approved — payout on its way', 'Approved — waiting on your payout setup', true],
-  '09b sent, drain recorded it, transfer.created not applied': ['Paid', 'You received', 'You received', 'Released 2 h ago — on its way to your bank', 'Released 2 h ago — on its way to your bank', false],
+  '09b sent, drain recorded it, transfer.created not applied': ['Paid', 'You received', 'You received', 'Released 2 h ago — sent to your payout account', 'Released 2 h ago — sent to your payout account', false],
   '09c fee sent and recorded, refund still queued (F3)': ['Refund on its way — the cancellation fee goes to Sam', 'Cancellation fee — on its way to you', 'Cancellation fee — on its way to you', 'Cancellation fee — sent to your payout account', 'Cancellation fee — sent to your payout account', false],
-  '10 released': ['Paid', 'You received', 'You received', 'Released 2 h ago — on its way to your bank', 'Released 2 h ago — on its way to your bank', false],
+  '10 released': ['Paid', 'You received', 'You received', 'Released 2 h ago — sent to your payout account', 'Released 2 h ago — sent to your payout account', false],
   '11 refund queued, no fee': ['Refund on its way — back on your card in a few days', 'Refund on its way to the customer', 'Refund on its way to the customer', 'Refund on its way to the customer', 'Refund on its way to the customer', false],
-  '12 never approved': ['Held in protection — released when you approve', 'Held in protection — yours when the customer approves', 'Held in protection — yours when the customer approves', 'Held in protection', 'Held in protection', false],
+  '12 never approved': ['Held in protection — released when the work is approved', 'Held in protection — yours when the work is approved', 'Held in protection — yours when the work is approved', 'Held in protection', 'Held in protection', false],
   '13a hand refund failed, part of the charge': [FAILED, null, null, 'Held — not sent yet', 'Held — not sent yet', false],
   '13c hand refund failed, part, then arranged': [ARRANGED, null, null, 'Held — not sent yet', 'Held — not sent yet', false],
   '14a never approved, hand refund failed': [FAILED, 'Held in protection', 'Held in protection', 'Held in protection', 'Held in protection', false],
@@ -750,7 +749,7 @@ test('R11-A2 · never approved: no release or timer sentence beside a recorded r
       detailCta: due, detailNote: true, reviewGate: GATE, earningsClock: due,
       customerLine: myJobsNextAction({ perspective: 'customer', state: 'awaiting_approval', releaseDeadline: due, nowMs: Date.parse(COMPLETED) }),
       workerLine: myJobsNextAction({ perspective: 'worker', state: 'awaiting_approval', releaseDeadline: due, nowMs: Date.parse(COMPLETED) }),
-      cardTime: due, workerCaption: 'Held in protection — yours when the customer approves',
+      cardTime: due, workerCaption: 'Held in protection — yours when the work is approved',
     }, name);
     if (!recorded) {
       assert.match(said.customerLine, /^Approval needed — releases /, 'control: the hub names the time');

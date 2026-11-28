@@ -212,8 +212,9 @@ export function extractInvokeError(
 /** The SDK's PaymentSheetError.Canceled — the customer closed the sheet. */
 export const SHEET_CANCELED_CODE = 'Canceled';
 
-export const SHEET_FAILED_FALLBACK =
-  'The card could not be charged. Nothing was taken — you can try again.';
+// A2 (P8-10): a sheet that was shown may have charged the card, so this says only what the app knows
+// (and stays true on the card-saving sheet, which charges nothing).
+export const SHEET_FAILED_FALLBACK = 'Brazos could not confirm this card.';
 
 export type SheetErrorLike = {
   code?: unknown;

@@ -324,7 +324,7 @@ test('§9 ordering: the inline review survives only on the legacy no-payment pat
 
 test('ReviewAndTip refuses to render its form while the payment is held', async () => {
   const src = await read('screens/ReviewAndTipScreen.tsx');
-  assert.match(src, /payment && !released/, 'the held gate must exist');
+  assert.match(src, /payment && isHeld\(payment\) && !releaseRequested/, 'the held gate must exist');
   assert.match(src, /ApproveOrDispute/, 'the gate must route back to approval');
 });
 

@@ -282,7 +282,8 @@ export function CheckoutScreen() {
           : // A4 wiring (A2): the server protects a payment only on an assigned job ('Accept an offer before
             // protecting a payment', begin_job_payment), the rule canOfferJobFunding keeps. A job past
             // assigned whose payment is held keeps its held page; the decision waits for the payment read.
-            job.status !== 'assigned' && paymentLoaded && !paymentError && !(payment && isHeld(payment))
+            // A2 (P8-14): a cancelled job never does: its held payment is on the way back.
+            job.status !== 'assigned' && paymentLoaded && !paymentError && !(payment && isHeld(payment) && job.status !== 'cancelled')
             ? {
                 kind: 'empty',
                 title: hiredLabel ?? 'Nothing to check out yet',
@@ -638,7 +639,7 @@ export function CheckoutScreen() {
                         </View>
                       ) : null}
                       <View style={[styles.summaryRow, styles.totalRow]}>
-                        <Text style={styles.totalLabel}>Total Charged to Your Card</Text>
+                        <Text style={styles.totalLabel}>{held ? 'Total Charged to Your Card' : 'Total to Pay'}</Text>
                         <Text style={styles.totalValue}>
                           {figures ? formatBudget(figures.total) : quoteLoading ? '…' : '—'}
                         </Text>
@@ -805,8 +806,8 @@ export function CheckoutScreen() {
         title={`Charge ${formatBudget(figures?.total ?? null)} to ${dialogPath === 'saved' && savedCard ? cardLabel(savedCard) : 'your card'}?`}
         message={
           dialogPath === 'saved' && savedCard
-            ? `${cardLabel(savedCard)} is charged the all-in total now. Once the payment confirms, the funds are held in protection until you approve the finished work — releasing them is a separate, deliberate step after the job is done.`
-            : 'Your card is charged the all-in total now, through the secure payment sheet. Once the payment confirms, the funds are held in protection until you approve the finished work — releasing them is a separate, deliberate step after the job is done.'
+            ? `${cardLabel(savedCard)} is charged the all-in total now. Once the payment confirms, the funds are held in protection until the finished work is approved — by you, or automatically if you don’t respond.`
+            : 'Your card is charged the all-in total now, through the secure payment sheet. Once the payment confirms, the funds are held in protection until the finished work is approved — by you, or automatically if you don’t respond.'
         }
         confirmText={PAY_AND_PROTECT}
         loading={funding}

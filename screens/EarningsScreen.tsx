@@ -17,7 +17,7 @@ import { fetchMyPayoutsStatus } from '../lib/payments/stripe';
 import { fetchMyEarnings, type EarningsSummary } from '../lib/earnings';
 import { workerReceivesCents } from '../lib/earningsMath';
 import { earningsRowMeta } from '../lib/earningsCopy';
-import { isPayoutOnItsWay } from '../lib/paymentRules';
+import { isPayoutOnItsWay, isRefundArranged, isRefundFailed } from '../lib/paymentRules';
 import { isRefundFailureRecorded, releaseAtLabel, releaseDeadlineMs } from '../lib/jobLifecycle';
 import { formatBudget } from '../lib/jobs';
 import type { ProfileStackNavigation } from '../lib/navigation';
@@ -203,6 +203,8 @@ export function EarningsScreen() {
                                       : releaseDeadlineMs({ release_due_at: row.job_release_due_at ?? null }),
                                     waitingOnPayoutSetup: payoutSetupNotice(payouts, [row]) !== null,
                                     payoutOnItsWay: isPayoutOnItsWay(row),
+                                    refundFailed: isRefundFailed(row),
+                                    refundArranged: isRefundArranged(row),
                                   },
                                   nowMs,
                                   { countdown: releaseAtLabel, timeAgo: formatTimeAgo }

@@ -251,7 +251,7 @@ test('D5 · a dismissed sheet is not an error; anything else fails with the prov
   );
   assert.deepEqual(classifySheetError({ code: 'Timeout', message: '' }), { outcome: 'failed', message: SHEET_FAILED_FALLBACK });
   assert.deepEqual(classifySheetError(null), { outcome: 'failed', message: SHEET_FAILED_FALLBACK });
-  assert.match(SHEET_FAILED_FALLBACK, /Nothing was taken/);
+  assert.doesNotMatch(SHEET_FAILED_FALLBACK, /nothing was (taken|charged)/i, 'A2 (P8-10): a shown sheet may have charged');
 });
 
 // ---------------------------------------------------------------------------
@@ -480,7 +480,7 @@ test('[static] a held row with release_requested_at cannot bounce between Review
   // ReviewAndTip's gate admits the requested row: the only redirect back to
   // approval is behind `!released && !releaseRequested`.
   assert.match(review, /const releaseRequested = !!payment && isReleaseRequested\(payment\);/);
-  assert.match(review, /payment && !released && !releaseRequested\s*\?[\s\S]{0,400}navigation\.replace\('ApproveOrDispute'/);
+  assert.match(review, /payment && isHeld\(payment\) && !releaseRequested\s*\?[\s\S]{0,400}navigation\.replace\('ApproveOrDispute'/);
   assert.equal((review.match(/navigation\.replace\('ApproveOrDispute'/g) ?? []).length, 1);
   // ApproveOrDispute's approve CTA consults it: `held` excludes a requested
   // row, and a requested row is settled — it moves ON to review, never
@@ -537,7 +537,7 @@ test('[static] ClientJobDetail offers Review on an approved row, counts down an 
   // offered on a released OR requested row — the card keeps its copy.
   assert.match(
     code,
-    /case 'completed':\s*return payment && \(isReleased\(payment\) \|\| releaseRequested\)[\s\S]{0,200}navigation\.navigate\('ReviewAndTip'/
+    /case 'completed':\s*return payment && \(isReleased\(payment\) \|\| releaseRequested \|\| payment\.status === 'refunded' \|\| payment\.status === 'partially_refunded'\)[\s\S]{0,200}navigation\.navigate\('ReviewAndTip'/
   );
   // D14: the countdown reuses the one formatter; a closed window has no CTA
   // and a re-read.
@@ -571,7 +571,7 @@ test('[static] ClientJobDetail offers Review on an approved row, counts down an 
   const confirmed = stripComments(read('screens/JobConfirmedScreen.tsx'));
   assert.doesNotMatch(confirmed, /Test mode/);
   // C8: the caption carries "held in protection"; the note says what it means, once.
-  assert.match(confirmed, /Your card was charged\. Nothing reaches the worker until you approve the finished work\./);
+  assert.match(confirmed, /Your card was charged\. Nothing reaches the worker until the finished work is approved\./);
   assert.doesNotMatch(confirmed, /<StatusPill/);
 });
 
@@ -816,6 +816,7 @@ test('TRUTH-R R3b: one tipView decides the tip card, in the chain’s order; "A 
     [[false, null, 'stripe', false, false, null, false, no, 'timeout'], 'none'],
     [[false, null, 'stripe', true, false, null, false, no, 'timeout'], 'paused'],
     [[false, null, 'stripe', true, true, null, false, no, 'timeout'], 'noPayment'],
+    [[false, null, 'stripe', true, true, { status: 'refunded' }, false, no, 'timeout'], 'refunded'],
     [[false, null, 'stripe', true, true, {}, false, no, 'timeout'], 'notReleased'],
     [[false, null, 'stripe', true, true, {}, true, no, 'timeout'], 'unavailable'],
     [[false, null, 'stripe', true, true, {}, true, yes, 'confirming'], 'confirming'],

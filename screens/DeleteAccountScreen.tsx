@@ -260,7 +260,7 @@ export function DeleteAccountScreen({ gate }: { gate?: boolean }) {
           text="Reviews you wrote and reviews you received stay on the marketplace. They are attributed to “Deleted user” — removing them would rewrite other people’s reputation."
         />
         <Line
-          text="Payment records are kept for tax and legal reasons, but they no longer identify you."
+          text="Payment records are kept, shown under “Deleted user”, for dispute and legal needs."
         />
         <Line text="Your payout account stays open until every payment still owed to you has reached it — nothing you earned is lost with the account." />
         <Line text="Messages and jobs stay in the other person’s history, under “Deleted user”." />

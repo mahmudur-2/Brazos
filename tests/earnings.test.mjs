@@ -114,11 +114,11 @@ test('a6 · every payment state gets its own sentence, and nothing else gets one
   );
   // No clock at all (a job carrying no completed_at): today's plain sentence.
   assert.equal(earningsRowMeta(facts(), NOW, FAKE), 'Held in protection');
-  // Released: the bank leg as a DIRECTION, never a date — the sentence
+  // Released: sent to the payout account; no bank leg is claimed (A2, P8-12) — the sentence
   // notify_on_payment_release already sends a card-path payee. Both reasons.
   assert.equal(
     earningsRowMeta(facts({ status: 'released', released_at: '2026-09-05T10:00:00Z' }), NOW, FAKE),
-    `Released 2 h ago ${EM} on its way to your bank`
+    `Released 2 h ago ${EM} sent to your payout account`
   );
   assert.equal(
     earningsRowMeta(
@@ -130,7 +130,7 @@ test('a6 · every payment state gets its own sentence, and nothing else gets one
       NOW,
       FAKE
     ),
-    `Released (auto) 2 h ago ${EM} on its way to your bank`
+    `Released (auto) 2 h ago ${EM} sent to your payout account`
   );
   // Transferred: today's string.
   assert.equal(
@@ -217,7 +217,7 @@ test('B21 · a tip row has its own sentence: on its way, never approved, no rele
   assert.equal(earningsRowMeta(tip({ releaseDeadlineMs: NOW + 41 * HOUR }), NOW, FAKE), `Held ${EM} not sent yet`);
   assert.equal(
     earningsRowMeta(tip({ status: 'released', released_at: '2026-09-05T10:00:00Z' }), NOW, FAKE),
-    `Released 2 h ago ${EM} on its way to your bank`
+    `Released 2 h ago ${EM} sent to your payout account`
   );
   for (const over of [{ release_requested_at: queued }, {}, { releaseDeadlineMs: NOW - HOUR }]) {
     assert.doesNotMatch(earningsRowMeta(tip(over), NOW, FAKE), /Approved|Paid|protection/);
@@ -357,7 +357,7 @@ test('a6 · a missing timestamp is TRIMMED, not left with a trailing space', () 
   // nothing — and no other case moves.
   assert.equal(
     earningsRowMeta(facts({ status: 'released', provider: 'stripe' }), NOW, FAKE),
-    `Released ${EM} on its way to your bank`
+    `Released ${EM} sent to your payout account`
   );
   assert.equal(earningsRowMeta(facts({ status: 'paid_out' }), NOW, FAKE), 'Transferred');
 });

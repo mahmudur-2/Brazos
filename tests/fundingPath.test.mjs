@@ -293,7 +293,7 @@ test('checkout turns away every status the server refuses, and a held payment ke
   // begin_job_payment protects a payment only on an assigned job; in_progress and completed are no longer let in.
   assert.match(
     checkout,
-    /job\.status !== 'assigned' && paymentLoaded && !paymentError && !\(payment && isHeld\(payment\)\)\s*\?\s*\{\s*kind: 'empty',\s*title: hiredLabel \?\? 'Nothing to check out yet',/,
+    /job\.status !== 'assigned' && paymentLoaded && !paymentError && !\(payment && isHeld\(payment\) && job\.status !== 'cancelled'\)\s*\?\s*\{\s*kind: 'empty',\s*title: hiredLabel \?\? 'Nothing to check out yet',/,
     'CheckoutScreen must turn away exactly the statuses the server refuses, once the payment is read'
   );
   assert.doesNotMatch(checkout, /job\.status !== 'in_progress'|job\.status !== 'completed'/);
@@ -303,7 +303,7 @@ test('A4-08: a hired job reached through a stale route names its stage (the job 
   const src = (await read('screens/CheckoutScreen.tsx')).replace(/\r\n/g, '\n');
   const labelStart = src.indexOf('  const hiredLabel = ');
   const labelEnd = src.indexOf('  const state: ScreenState', labelStart);
-  const litStart = src.indexOf('{', src.indexOf("!(payment && isHeld(payment))\n", labelEnd));
+  const litStart = src.indexOf('{', src.indexOf("!(payment && isHeld(payment) && job.status !== 'cancelled')\n", labelEnd));
   const litEnd = src.indexOf('\n              }', litStart) + '\n              }'.length;
   assert.ok(labelStart > 0 && labelEnd > labelStart && litEnd > litStart, 'the label and the empty state');
   const body = `${src.slice(labelStart, labelEnd)}\nreturn ${src.slice(litStart, litEnd)};`;

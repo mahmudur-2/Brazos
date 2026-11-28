@@ -657,7 +657,8 @@ export function ClientJobDetailScreen() {
       case 'completed':
         // A4 wiring (A5, G1b-2): a review already left is not offered again; the same page shows it
         // (and its tip card).
-        return payment && (isReleased(payment) || releaseRequested)
+        // A2 (P8-18): a payment refunded after a report still leaves the review open (create_review allows it).
+        return payment && (isReleased(payment) || releaseRequested || payment.status === 'refunded' || payment.status === 'partially_refunded')
           ? {
               label: reviewedByMe === true ? 'See Your Review' : stripe || !isReleased(payment) ? 'Leave a Review' : 'Review & Tip',
               onPress: () => navigation.navigate('ReviewAndTip', { job }),
