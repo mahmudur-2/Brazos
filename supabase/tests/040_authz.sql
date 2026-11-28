@@ -707,10 +707,10 @@ select tests.clear_auth();
 -- ---------------------------------------------------------------------------
 select tests.authenticate_as(:'bidder');
 select throws_ok($$ select public.create_review((select v from fx where k = 'j_done'), (select v from fx where k = 'worker'), 1, 'sour grapes') $$,
-  'P0001', 'Review parties are invalid', 'bidder: cannot review the worker on a job they were not party to');
+  'P0001', 'Completed job not found', 'bidder: cannot review the worker on a job they were not party to (S8 R5: an outsider gets one answer whatever the job''s state)');
 select tests.authenticate_as(:'stranger');
 select throws_ok($$ select public.create_review((select v from fx where k = 'j_done'), (select v from fx where k = 'worker'), 1, 'drive-by') $$,
-  'P0001', 'Review parties are invalid', 'stranger: cannot review anyone on j_done');
+  'P0001', 'Completed job not found', 'stranger: cannot review anyone on j_done (S8 R5: the same answer)');
 select tests.authenticate_as(:'worker');
 select throws_ok($$ select public.create_review((select v from fx where k = 'j_done'), (select v from fx where k = 'bidder'), 5, 'wrong target') $$,
   'P0001', 'Review parties are invalid', 'worker: cannot review a non-party of the job');

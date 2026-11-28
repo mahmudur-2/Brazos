@@ -40,6 +40,9 @@
 --     NEW push_targets_current(jsonb), service role only: send-push asks it right before each Expo
 --     request which (recipient, token) pairs are still bound and on, and sends only those. A push
 --     the provider has already accepted cannot be called back; this narrows the gap, it cannot close it.
+-- R5. create_review (restated) said whether a job was unfinished, completed or past its review window
+--     before it checked the caller: now a caller who is neither the job's customer nor its hired
+--     worker gets "Completed job not found" whatever the job's state. A party's answers are unchanged.
 
 begin;
 
@@ -426,5 +429,76 @@ revoke all on function public.push_targets_current(jsonb) from public, anon, aut
 grant execute on function public.push_targets_current(jsonb) to service_role;
 comment on function public.push_targets_current(jsonb) is
   'S8 R4b (private_data), service_role only (send-push): of the given (recipient_id, token) pairs, the ones whose push_tokens row still binds that token to that recipient and is on. Asked right before each Expo request, so a phone that changed hands or an account deleted since the claim gets nothing.';
+
+-- 6. R5: create_review, the party check first.
+-- public.create_review(uuid,uuid,integer,text,jsonb,boolean)
+CREATE OR REPLACE FUNCTION public.create_review(p_job_id uuid, p_reviewee_id uuid, p_rating integer, p_comment text DEFAULT NULL::text, p_photos jsonb DEFAULT '[]'::jsonb, p_would_again boolean DEFAULT NULL::boolean)
+ RETURNS public.reviews
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_user uuid := auth.uid();
+  v_job public.jobs;
+  v_review public.reviews;
+  v_photos jsonb := coalesce(p_photos, '[]'::jsonb);
+begin
+  perform public.require_active_caller();
+  select * into v_job from public.jobs where id = p_job_id;
+  -- S8 R5: the party check first, so an outsider learns nothing of the job's state.
+  if not found or v_user is null
+     or (v_user is distinct from v_job.client_id and v_user is distinct from v_job.assigned_worker_id)
+     or v_job.status <> 'completed' then
+    raise exception 'Completed job not found';
+  end if;
+  -- D2 (R8a): 30 days from completion to write. NULL completed_at (legacy
+  -- rows) enforces no window. A separate clock from the D1 blind window.
+  if v_job.completed_at is not null and now() > v_job.completed_at + interval '30 days' then
+    raise exception 'Review window has closed';
+  end if;
+  if v_user is null or not public.is_active_user() then
+    raise exception 'Active authentication required';
+  end if;
+  if not (
+    (v_job.client_id = v_user and p_reviewee_id = v_job.assigned_worker_id)
+    or (v_job.assigned_worker_id = v_user and p_reviewee_id = v_job.client_id)
+  ) then
+    raise exception 'Review parties are invalid';
+  end if;
+  if p_rating not between 1 and 5 then
+    raise exception 'Rating must be between 1 and 5';
+  end if;
+  if length(coalesce(p_comment, '')) > 1000 then
+    raise exception 'Review comment is too long';
+  end if;
+  if jsonb_typeof(v_photos) <> 'array' or jsonb_array_length(v_photos) > 5 then
+    raise exception 'Reviews can carry at most 5 photos';
+  end if;
+  if exists (
+    select 1
+    from jsonb_array_elements(v_photos) as photo(value)
+    where jsonb_typeof(photo.value) <> 'string'
+       or length(photo.value #>> '{}') > 2048
+  ) then
+    raise exception 'Each review photo must be a valid URL or storage reference';
+  end if;
+
+  insert into public.reviews (
+    job_id, reviewer_id, reviewee_id, rating, comment, photos, would_again
+  )
+  values (
+    p_job_id, v_user, p_reviewee_id, p_rating, nullif(btrim(p_comment), ''), v_photos, p_would_again
+  )
+  returning * into v_review;
+
+  return v_review;
+end;
+$function$;
+
+revoke all on function public.create_review(uuid,uuid,integer,text,jsonb,boolean) from public, anon, authenticated, service_role;
+grant execute on function public.create_review(uuid,uuid,integer,text,jsonb,boolean) to authenticated;
+
+-- (no comment on public.create_review(uuid,uuid,integer,text,jsonb,boolean))
 
 commit;

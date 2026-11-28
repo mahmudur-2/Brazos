@@ -9,10 +9,19 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(31);
+select plan(35);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated, service_role;
+-- The message create_review raises for the caller, or 'none'.
+create function pg_temp.review_error(p_job uuid, p_reviewee uuid) returns text language plpgsql as $f$
+begin
+  perform public.create_review(p_job, p_reviewee, 3, 'PD probe');
+  return 'none';
+exception when others then
+  return sqlerrm;
+end
+$f$;
 
 select tests.create_user('pd.olive@brazos.test', 'Olive Owner')    as olive \gset
 select tests.create_user('pd.wade@brazos.test',  'Wade Worker')    as wade  \gset
@@ -220,6 +229,33 @@ select is(
   'service_role',
   '5b: only the service role (send-push) may ask'
 );
+
+-- ---------------------------------------------------------------------------
+-- 6. R5: create_review checks that the caller is a party of the job before it says anything about the
+--    job, so an outsider gets one answer whatever state the job is in.
+-- ---------------------------------------------------------------------------
+insert into public.jobs (client_id, title, status) values (:'olive', 'PD open', 'open') returning id as j_open \gset
+insert into public.jobs (client_id, title, status, assigned_worker_id, completed_at) values (:'olive', 'PD done', 'completed', :'wade', now())
+  returning id as j_done \gset
+insert into public.jobs (client_id, title, status, assigned_worker_id, completed_at) values (:'olive', 'PD done long ago', 'completed', :'wade', now() - interval '40 days')
+  returning id as j_old \gset
+insert into fx values ('j_open', :'j_open'), ('j_done', :'j_done'), ('j_old', :'j_old');
+select tests.authenticate_as(:'stu');
+select is(
+  (select string_agg(m, ' | ' order by k) from (
+     select k, (select pg_temp.review_error(v, :'wade')) as m from fx where k in ('j_open', 'j_done', 'j_old')) x),
+  'Completed job not found | Completed job not found | Completed job not found',
+  '6a: a stranger gets the same answer for an open job, a completed one and one past its review window'
+);
+select tests.authenticate_as(:'bea');
+select throws_ok($$ select public.create_review((select v from fx where k = 'j_done'), (select v from fx where k = 'wade'), 1, 'PD sour grapes') $$,
+  'P0001', 'Completed job not found', '6b: the bidder who lost gets that answer too');
+select tests.authenticate_as(:'olive');
+select throws_ok($$ select public.create_review((select v from fx where k = 'j_old'), (select v from fx where k = 'wade'), 5, 'PD late') $$,
+  'P0001', 'Review window has closed', '6c: the customer still learns her window has closed (guard)');
+select throws_ok($$ select public.create_review((select v from fx where k = 'j_done'), (select v from fx where k = 'bea'), 5, 'PD wrong person') $$,
+  'P0001', 'Review parties are invalid', '6d: a party who names the wrong person still gets that answer (guard)');
+select tests.clear_auth();
 
 select * from finish();
 rollback;
