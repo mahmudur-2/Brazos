@@ -443,6 +443,21 @@ test('F09: every command refuses a project other than production before any requ
   rmSync(dir, { recursive: true, force: true });
 });
 
+test('staging-ref passes only on the staging project, before any request', async () => {
+  const ok = await cmd(world(), ['staging-ref'], { SUPABASE_PROJECT_REF: STAGING_REF });
+  assert.equal(ok.code, 0, ok.log.join('\n'));
+  for (const ref of [PRODUCTION_REF, RETIRED_PRODUCTION_REF, 'abcdefghijklmnopqrst', '']) {
+    const w = world();
+    const r = await cmd(w, ['staging-ref'], { SUPABASE_PROJECT_REF: ref });
+    assert.equal(r.code, 1, ref);
+    assert.equal(
+      r.outputs().reason,
+      'SUPABASE_PROJECT_REF in the staging environment is not the staging project (STAGING_REF in scripts/supabase-ref.mjs). Nothing was changed.'
+    );
+    assert.deepEqual(w.timeline.filter((e) => e.kind === 'request'), [], `${ref} sent a request`);
+  }
+});
+
 test('status: a running project passes; a paused one and a refused token stop in plain words', async () => {
   assert.equal((await cmd(world(), ['status'])).code, 0);
   const paused = await cmd(world({ project: { status: 200, body: { status: 'INACTIVE' } } }), ['status']);

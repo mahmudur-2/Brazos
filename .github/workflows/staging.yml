@@ -140,6 +140,16 @@ jobs:
         with:
           node-version-file: .nvmrc
 
+      # The staging secrets must name the staging project before anything links
+      # or writes: a mis-set ref would otherwise send this push to another project.
+      - name: Staging project only
+        id: target
+        run: |
+          set -euo pipefail
+          node scripts/production-deploy.mjs staging-ref
+        env:
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+
       # The CLI comes from npm, the exact bytes package-lock.json pins: their
       # sha512 is checked before it first runs (npx would fetch it by version
       # alone). No third-party action installs it. A setup action is a
@@ -281,6 +291,15 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version-file: .nvmrc
+
+      # The same staging project check as the migrate job.
+      - name: Staging project only
+        id: target
+        run: |
+          set -euo pipefail
+          node scripts/production-deploy.mjs staging-ref
+        env:
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
 
       # The same checked CLI as the migrate job.
       - name: Supabase CLI matches package-lock.json

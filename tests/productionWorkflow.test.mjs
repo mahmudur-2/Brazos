@@ -308,6 +308,20 @@ test('staging proves the same tools first: a secretless local job and a prove re
   assert.doesNotMatch(S.prove, /\bnpm\b|db push|set_drain|production-deploy\.mjs (secrets|webhook|vault|auth|guards|timers)\b/);
 });
 
+test('staging writes only after the staging project check', () => {
+  const check = 'node scripts/production-deploy.mjs staging-ref';
+  for (const [name, job] of [['migrate', S.migrate], ['deploy', S.deploy]]) {
+    const all = steps(job);
+    const at = all.findIndex((s) => stepId(s) === 'target');
+    assert.ok(at >= 0, `${name}: no target step`);
+    assert.ok(all[at].startsWith('name: Staging project only\n'), `${name}: the step name`);
+    assert.deepEqual(runText(all[at]).trim().split('\n').map((l) => l.trim()), ['set -euo pipefail', check], `${name}: the run text`);
+    assert.match(all[at], /env:\n {10}SUPABASE_PROJECT_REF: \$\{\{ secrets\.SUPABASE_PROJECT_REF \}\}\s*$/, `${name}: the ref and nothing else`);
+    const firstCli = all.findIndex((s) => (runText(s) ?? '').includes(CLI));
+    assert.ok(firstCli > at, `${name}: the CLI runs before the staging project check`);
+  }
+});
+
 test('the old one-line rule is gone from the workflow comments', () => {
   assert.doesNotMatch(STAGING, /PRODUCTION IS NEVER AUTOMATED/);
   assert.doesNotMatch(STAGING, /THREE ORDERED JOBS|THREE JOBS, STRICTLY ORDERED/);

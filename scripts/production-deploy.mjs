@@ -7,6 +7,7 @@
  *   node scripts/production-deploy.mjs <command> [argument]
  *
  *   guards                       branch, the seven secrets, PRODUCTION_REF, sk_test_, the approval rule
+ *   staging-ref                  the staging pipeline's writers: SUPABASE_PROJECT_REF is STAGING_REF
  *   status                       the project is running
  *   keys                         the server key in use and the legacy keys (types only, never values)
  *   webhook-plan                 the Stripe webhook decision and its inputs (see webhookAction); changes nothing
@@ -73,6 +74,8 @@ const SAY = Object.freeze({
   testOnly: 'STRIPE_SECRET_KEY is not a Stripe test key (it must start with sk_test_). The button takes test money only.',
   noServerKey:
     'The project has no secret key named default and no legacy service_role key. Create a secret key in the Supabase dashboard (Project Settings, API Keys), then press the button again.',
+  notStaging:
+    'SUPABASE_PROJECT_REF in the staging environment is not the staging project (STAGING_REF in scripts/supabase-ref.mjs). Nothing was changed.',
 });
 
 /** A planned stop: its message is the plain sentence the table prints. */
@@ -218,6 +221,12 @@ export function guardProblems(env) {
   }
   if (env.STRIPE_SECRET_KEY && !env.STRIPE_SECRET_KEY.startsWith('sk_test_')) problems.push(SAY.testOnly);
   return problems;
+}
+
+/** The staging pipeline's writers run only on the staging project; no request is sent. */
+function stagingRef(io) {
+  if (io.env.SUPABASE_PROJECT_REF !== STAGING_REF) stop(SAY.notStaging);
+  io.log('Target: the staging project (STAGING_REF in scripts/supabase-ref.mjs).');
 }
 
 /** The production environment must hold a required-reviewer rule, read with the run's own token. */
@@ -1074,6 +1083,7 @@ async function summary(io, kind) {
 
 const COMMANDS = Object.freeze({
   guards,
+  'staging-ref': stagingRef,
   status,
   keys,
   'webhook-plan': webhookPlan,
