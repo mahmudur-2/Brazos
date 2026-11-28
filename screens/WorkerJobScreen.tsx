@@ -1666,9 +1666,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     color: colors.textMuted,
     marginTop: spacing.xs,
   },
-  action: {
-    marginTop: spacing.lg,
-  },
   photoPicker: {
     flexDirection: 'row',
     alignItems: 'center',

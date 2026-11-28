@@ -2386,36 +2386,5 @@ const stylesFor = themedStyles((colors: ColorPalette) => {
     maxWidth: 300,
     marginTop: spacing.sm,
   },
-  successOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.xl,
-  },
-  successCircle: {
-    width: 104,
-    height: 104,
-    borderRadius: radius.pill,
-    backgroundColor: colors.forest,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.sm,
-  },
-  successTitle: {
-    ...typography.heading,
-    fontWeight: '800',
-    color: colors.ink,
-  },
-  successSubtitle: {
-    ...typography.body,
-    color: colors.textMuted,
-    textAlign: 'center',
-  },
   });
 });

@@ -771,11 +771,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     paddingBottom: authSpacing.md,
     gap: authSpacing.sm + 2,
   },
-  helper: {
-    ...authType.note,
-    color: colors.textMuted,
-    textAlign: 'center',
-  },
   error: {
     ...authType.note,
     color: colors.danger,
