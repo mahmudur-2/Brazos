@@ -46,6 +46,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The repo is public, so this log is public, and the local build below gets the "preview" environment's
+      # plain-text and sensitive values. Each one whose name is not EXPO_PUBLIC_ is masked first, so a tool that
+      # prints it shows ***. Secret-visibility values cannot be pulled and never reach a local build at all
+      # (docs.expo.dev/build-reference/local-builds). env:pull writes file variables to .eas/.env, removed too.
+      - name: Mask the preview environment's non-public values in this log
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          file="$RUNNER_TEMP/preview.env"
+          trap 'rm -f "$file"; rm -rf .eas/.env' EXIT
+          npx --yes eas-cli@27.7.0 env:pull preview --path "$file" --non-interactive
+          node scripts/e2e-mask.mjs "$file"
+
       - name: Build the simulator app of this commit, or download the named EAS build
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}

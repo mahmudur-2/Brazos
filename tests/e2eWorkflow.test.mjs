@@ -95,6 +95,46 @@ test('e2e iOS tests the app it just built, or the EAS build the dispatch names, 
   assert.ok(check < maestro.indexOf('xcrun simctl install booted'), 'the app is checked before it is installed');
 });
 
+// The repo is public, so the log is public: every non-public preview value is masked before the build can print it.
+test("e2e iOS masks the preview environment's non-public values before the build, prints none, and removes the pulled file", () => {
+  const maestro = job('maestro');
+  const start = maestro.indexOf("- name: Mask the preview environment's non-public values in this log");
+  assert.ok(start > 0, 'no mask step');
+  assert.ok(start < maestro.indexOf('build --local'), 'the mask step runs before the build');
+  const step = maestro.slice(start, maestro.indexOf('      - name: ', start + 1));
+  assert.match(step, /^ {10}file="\$RUNNER_TEMP\/preview\.env"\n {10}trap 'rm -f "\$file"; rm -rf \.eas\/\.env' EXIT\n {10}npx --yes eas-cli@27\.7\.0 env:pull preview --path "\$file" --non-interactive\n {10}node scripts\/e2e-mask\.mjs "\$file"\n/m);
+  assert.doesNotMatch(step, /\bset -x\b|\bcat\b|\becho\b|\bprintf\b|::add-mask::/, 'the step itself prints nothing');
+});
+
+test('e2e-mask.mjs masks every line of every value whose name is not EXPO_PUBLIC_, and prints nothing else', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'brazos-mask-'));
+  const file = join(dir, 'preview.env');
+  writeFileSync(
+    file,
+    [
+      '# Environment: preview',
+      '',
+      'EXPO_PUBLIC_SUPABASE_URL=https://public.example',
+      'SENTRY_AUTH_TOKEN=sntrys_abc',
+      'PEM=-----BEGIN KEY-----',
+      'QUJDREVGR0g=',
+      '-----END KEY-----',
+      'EMPTY=',
+      '# ROBOT=***** (secret)',
+    ].join('\n')
+  );
+  const run = spawnSync(process.execPath, [join(root, 'scripts/e2e-mask.mjs'), file], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const lines = run.stdout.trim().split('\n');
+  assert.ok(lines.every((line) => line.startsWith('::add-mask::')), 'it prints only mask commands');
+  const masked = lines.map((line) => line.slice('::add-mask::'.length));
+  for (const value of ['sntrys_abc', '-----BEGIN KEY-----', 'QUJDREVGR0g=', '-----END KEY-----']) {
+    assert.ok(masked.includes(value), `${value} is not masked`);
+  }
+  assert.ok(!run.stdout.includes('https://public.example'), 'an EXPO_PUBLIC_ value is public and stays readable');
+  assert.ok(!masked.includes(''), 'no empty mask');
+});
+
 test('e2e-app-check.mjs passes only on a bundle with the staging values and a Stripe TEST key', () => {
   const dir = mkdtempSync(join(tmpdir(), 'brazos-app-'));
   const good = {
