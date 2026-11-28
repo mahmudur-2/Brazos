@@ -31,6 +31,8 @@ import { invalidateJobs } from '../lib/queryClient';
 import { OfferCard } from '../components/OfferCard';
 import { PayoutsGateCard, useMyPayoutsGate } from '../components/PayoutsGateCard';
 import { PhotoViewer } from '../components/PhotoViewer';
+import { PressScale } from '../components/PressScale';
+import { PRESS_DIM } from '../components/PressScale.shared';
 
 import { ScreenHeader } from '../components/ScreenHeader';
 import { useAuth } from '../hooks/useAuth';
@@ -1188,17 +1190,18 @@ export function ChatScreen() {
           right={
             counterparty && !isSelfConversation ? (
               <View style={styles.headerMenuAnchor}>
-                <Pressable
+                <PressScale
+                  dim={PRESS_DIM}
                   onPress={() => toggleMenu('header')}
                   hitSlop={10}
                   accessibilityRole="button"
                   accessibilityLabel="More"
                   accessibilityHint={`Actions for ${counterparty.full_name ?? 'this person'}`}
                   accessibilityState={{ expanded: openMenu === 'header' }}
-                  style={({ pressed }) => [styles.headerDots, pressed && styles.headerDotsPressed]}
+                  style={styles.headerDots}
                 >
                   <Ionicons name="ellipsis-horizontal" size={22} color={colors.mark} />
-                </Pressable>
+                </PressScale>
                 <DropMenu
                   visible={openMenu === 'header'}
                   onClose={closeMenus}
@@ -1681,9 +1684,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  headerDotsPressed: {
-    opacity: 0.6,
   },
   error: {
     color: colors.danger,

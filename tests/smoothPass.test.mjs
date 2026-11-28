@@ -230,7 +230,16 @@ test('[static] F12: the most-pressed controls sink on the one press spring, the 
     // Look order 2.1 (2026-11-28): the empty-state button and the sheet's words sink on the one press.
     'ui/primitives/EmptyState.tsx': /<PressScale\s+dim=\{PRESS_DIM\}\s+onPress=\{onAction\}/,
     'ui/primitives/SheetHeader.tsx': /<PressScale\s+dim=\{PRESS_DIM\}\s+onPress=\{onCancel\}[\s\S]*?<PressScale\s+dim=\{PRESS_DIM\}\s+onPress=\{onDismiss\}/,
+    // Look order 2.2 (2026-11-28): the notification rows and Chat's header dots.
+    'screens/NotificationsScreen.tsx': /<PressScale\s+haptic=\{false\}\s+dim=\{PRESS_DIM\}\s+key=\{entry\.key\}/,
+    'screens/ChatScreen.tsx': /<PressScale\s+dim=\{PRESS_DIM\}\s+onPress=\{\(\) => toggleMenu\('header'\)\}/,
   };
+  // Look order 2.2: the rows and links of the most opened screens dim on the one number, no local opacity.
+  for (const path of ['screens/ProfileScreen.tsx', 'screens/NotificationsScreen.tsx', 'components/ConversationRow.tsx', 'screens/ChatScreen.tsx']) {
+    const source = strip(read(path));
+    assert.doesNotMatch(source, /Pressed: \{\s*opacity: 0\./, `${path} keeps a local pressed opacity`);
+    assert.match(source, /dim=\{PRESS_DIM\}/, `${path} dims on the one number`);
+  }
   for (const [path, wear] of Object.entries(WEARERS)) assert.match(strip(read(path)), wear, `${path} wears the shared press`);
   // Look order 2.1: one press number, in one place.
   assert.match(shared, /export const PRESS_DIM = 0\.85;/);

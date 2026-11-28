@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { PressScale } from '../components/PressScale';
+import { PRESS_DIM } from '../components/PressScale.shared';
 import { KeyboardAvoid } from '../components/KeyboardAvoid';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -663,12 +664,12 @@ export function ProfileScreen() {
     return (
       <PressScale
         haptic={false}
+        dim={PRESS_DIM}
         key={row.label}
-        style={({ pressed }) => [
+        style={[
           styles.row,
           { minHeight: settingsRowHeight },
           divided && styles.rowDivider,
-          pressed && styles.rowPressed,
         ]}
         onPress={
           'route' in row
@@ -766,12 +767,12 @@ export function ProfileScreen() {
           {!isEditing ? (
             <View style={styles.topGroup}>
               <PressScale
+                dim={PRESS_DIM}
                 onPress={() => navigation.navigate('ProfileDetails')}
-                style={({ pressed }) => [
+                style={[
                   styles.identityCard,
                   litCardStyle(isDark),
                   { padding: hubCardPadding, borderRadius: radius.card },
-                  pressed && styles.rowPressed,
                 ]}
                 accessibilityRole="button"
                 accessibilityLabel="View your profile"
@@ -924,6 +925,7 @@ export function ProfileScreen() {
                 reviews worth reading even with no worker rating to show. */}
             {reviewTotal > 0 && user && (
               <PressScale
+                dim={PRESS_DIM}
                 onPress={() =>
                   navigation.navigate('ProfileReviews', {
                     userId: user.id,
@@ -934,7 +936,7 @@ export function ProfileScreen() {
                 hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
                 accessibilityRole="button"
                 accessibilityLabel={`See all ${reviewTotal} reviews about you`}
-                style={({ pressed }) => [styles.reviewsLink, pressed && styles.reviewsLinkPressed]}
+                style={styles.reviewsLink}
               >
                 <Text style={styles.reviewsLinkText}>
                   See {reviewTotal === 1 ? 'your review' : 'all your reviews'}
@@ -1041,7 +1043,8 @@ export function ProfileScreen() {
                     <View key={row.label}>
                       <PressScale
                         haptic={false}
-                        style={({ pressed }) => [styles.row, { minHeight: settingsRowHeight }, pressed && styles.rowPressed]}
+                        dim={PRESS_DIM}
+                        style={[styles.row, { minHeight: settingsRowHeight }]}
                         onPress={() => setSafetyOpen((open) => !open)}
                         accessibilityRole="button"
                         accessibilityLabel={row.label}
@@ -1062,7 +1065,8 @@ export function ProfileScreen() {
                               <PressScale
                                 key={admin.route}
                                 haptic={false}
-                                style={({ pressed }) => [styles.subRow, styles.rowDivider, pressed && styles.rowPressed]}
+                                dim={PRESS_DIM}
+                                style={[styles.subRow, styles.rowDivider]}
                                 onPress={() => navigation.navigate(admin.route)}
                                 accessibilityRole="button"
                                 accessibilityLabel={admin.label}
@@ -1074,7 +1078,8 @@ export function ProfileScreen() {
                           : null}
                         <PressScale
                           haptic={false}
-                          style={({ pressed }) => [styles.subRow, styles.rowDivider, pressed && styles.rowPressed]}
+                          dim={PRESS_DIM}
+                          style={[styles.subRow, styles.rowDivider]}
                           onPress={() => navigation.navigate('DeleteAccount')}
                           accessibilityRole="button"
                           accessibilityLabel="Delete Account"
@@ -1129,7 +1134,8 @@ export function ProfileScreen() {
                   {/* Legal opens in place to its two documents. */}
                   <PressScale
                     haptic={false}
-                    style={({ pressed }) => [styles.row, { minHeight: settingsRowHeight }, styles.rowDivider, pressed && styles.rowPressed]}
+                    dim={PRESS_DIM}
+                    style={[styles.row, { minHeight: settingsRowHeight }, styles.rowDivider]}
                     onPress={() => setLegalOpen((open) => !open)}
                     accessibilityRole="button"
                     accessibilityLabel="Legal"
@@ -1150,8 +1156,9 @@ export function ProfileScreen() {
                       {LEGAL_ROWS.map((doc) => (
                         <PressScale
                           haptic={false}
+                          dim={PRESS_DIM}
                           key={doc.document}
-                          style={({ pressed }) => [styles.subRow, styles.rowDivider, pressed && styles.rowPressed]}
+                          style={[styles.subRow, styles.rowDivider]}
                           onPress={() => navigation.navigate('LegalDocument', { document: doc.document })}
                           accessibilityRole="button"
                           accessibilityLabel={doc.label}
@@ -1170,7 +1177,8 @@ export function ProfileScreen() {
                     <>
                       <PressScale
                         haptic={false}
-                        style={({ pressed }) => [styles.row, { minHeight: settingsRowHeight }, styles.rowDivider, pressed && styles.rowPressed]}
+                        dim={PRESS_DIM}
+                        style={[styles.row, { minHeight: settingsRowHeight }, styles.rowDivider]}
                         onPress={() => setToolsOpen((open) => !open)}
                         accessibilityRole="button"
                         accessibilityLabel={toolsTitle}
@@ -1201,9 +1209,10 @@ export function ProfileScreen() {
               <Card style={[styles.listCard, styles.signOutCard]}>
                 <PressScale
                   haptic={false}
+                  dim={PRESS_DIM}
                   onPress={() => void handleSignOut()}
                   disabled={signingOut}
-                  style={({ pressed }) => [styles.row, styles.signOutRow, { minHeight: settingsRowHeight }, pressed && styles.rowPressed]}
+                  style={[styles.row, styles.signOutRow, { minHeight: settingsRowHeight }]}
                   accessibilityRole="button"
                   accessibilityLabel="Sign Out"
                   accessibilityState={{ disabled: signingOut, busy: signingOut }}
@@ -1355,9 +1364,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     alignItems: 'center',
     gap: 2,
     marginTop: spacing.sm,
-  },
-  reviewsLinkPressed: {
-    opacity: 0.6,
   },
   reviewsLinkText: {
     ...textScale.label,
@@ -1527,7 +1533,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
-  rowPressed: { opacity: 0.82 },
   rowCopy: { flex: 1, minWidth: 0, gap: 2 },
   rowTitle: {
     ...textScale.control,

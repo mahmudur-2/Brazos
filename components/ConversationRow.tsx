@@ -1,6 +1,7 @@
 import { type Ref } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { PressScale } from './PressScale';
+import { PRESS_DIM } from './PressScale.shared';
 import { Ionicons } from '@expo/vector-icons';
 import { AvatarPressable } from './AvatarPressable';
 import { toneColor } from './HomeLiveBar';
@@ -174,17 +175,19 @@ export function ConversationRow({
             {stamp}
           </Text>
           {onMore ? (
-            <Pressable
+            <PressScale
+              haptic={false}
+              dim={PRESS_DIM}
               ref={moreRef}
               onPress={onMore}
               // 44pt: the column's width, and 12 above and below the 20pt glyph row.
               hitSlop={{ top: 12, bottom: 12 }}
-              style={({ pressed }) => [styles.more, pressed && styles.morePressed]}
+              style={styles.more}
               accessibilityRole="button"
               accessibilityLabel={`Manage conversation with ${name}`}
             >
               <Ionicons name="ellipsis-horizontal" size={20} color={colors.textMuted} />
-            </Pressable>
+            </PressScale>
           ) : (
             <View style={styles.more} />
           )}
@@ -282,7 +285,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
       alignItems: 'flex-end',
       justifyContent: 'center',
     },
-    morePressed: { opacity: 0.6 },
     // The job line: one quiet line under the name, no fill of its own.
     chip: {
       alignSelf: 'flex-start',
