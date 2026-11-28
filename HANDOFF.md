@@ -40,7 +40,8 @@ Verify; email sign-in off.
 **Last checks:** local database tests 104 files / 4003 tests PASS (db:reset, db:types no diff);
 `npm run verify` 1990 of 1990 before the two closing documents commits; GitHub CI, pgTAP and
 Staging pipeline green on the push. Phone run 1 (46118165498): 10 of 10 flows.
-Robot phone test on the final code: <PHONE-RUN-2>
+Robot phone test on the final code: run 46136620892 (commit e00fd557, the server push): success,
+10 of 10 flows `[Passed]`, none failed, ended 08:01 EST 2026-11-28.
 Not proved: a real iPhone, real money, a person on production. A completion video cannot be driven
 on the simulator.
 
