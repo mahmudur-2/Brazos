@@ -297,6 +297,9 @@ test('[static] F12: a list\'s first rows cascade in once, and never replay', () 
     'screens/MyJobsHubScreen.tsx': /<EntranceView index=\{3\} skip=\{hubEntered\}>/,
     // Look order 1.4 (2026-11-28): the customer's bids cascade in, once.
     'screens/ClientJobDetailScreen.tsx': /<EntranceView key=\{bid\.id\} index=\{entranceSlot\(index\)\} skip=\{bidsEntered\}>\s*<OfferCard/,
+    // Look order 1.6 (2026-11-28): the worker's job cards arrive in reading order, once.
+    'screens/WorkerJobScreen.tsx':
+      /<EntranceView index=\{0\} skip=\{cardsEntered\}>\s*<Card>\s*<View style=\{styles\.jobHeader\}>[\s\S]*?<EntranceView index=\{1\} skip=\{cardsEntered\}>\s*<Card style=\{styles\.thereCard\}>[\s\S]*?<EntranceView index=\{2\} skip=\{cardsEntered\}>\s*<Card style=\{styles\.stageCard\}>[\s\S]*?<EntranceView index=\{1\} skip=\{cardsEntered\}>\s*<Card>\s*<JobProgress/,
   };
   for (const [path, wear] of Object.entries(LISTS)) {
     const source = strip(read(path));
