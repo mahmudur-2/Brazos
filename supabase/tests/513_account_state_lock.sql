@@ -17,6 +17,7 @@
 --      party of his own job while its money is not settled; a suspension that names no account is refused.
 --   §11 unban_user: under the account lock, exclusive; never an unban that would release a held payment
 --      at once (its review window over).
+--   §12 accept_offer refuses a caller who is not a party before it takes any lock.
 --   §5 (last) a guarded reader still answers in a read-only transaction (the shared lock is no write).
 --
 -- One session proves the locks are TAKEN, in which ORDER, and that each read is made again after them
@@ -28,14 +29,15 @@
 -- (a customer and a worker, §6); Cyd and Wren (§7);
 -- Cole (a customer), Tess (a worker he tipped, then suspended) and Tad (another worker, §8);
 -- Sam, Sib (suspended) and Sly (deleted), whose payout accounts the service role saves (§9); Cas and
--- Tim (a tip, §10a), Cal and Cob (customers of Ada's own done jobs, §10b-e); Uri, Una and Ula (unbans, §11).
+-- Tim (a tip, §10a), Cal and Cob (customers of Ada's own done jobs, §10b-e); Uri, Una and Ula (unbans, §11);
+-- Kit, Kip and Zed (a stranger to their offer, §12).
 -- Everything rolls back.
 \set tests_included 1
 \ir _helpers.sql
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(37);
+select plan(39);
 
 -- The account lock rows this backend holds for one account: the modes, in order (471's reader).
 create function pg_temp.account_locks(p_id uuid) returns text language sql as $$
@@ -86,6 +88,9 @@ select tests.create_user('s3.cob@brazos.test',  'Cob Client')  as cob  \gset
 select tests.create_user('s3.uri@brazos.test',  'Uri Unban')   as uri  \gset
 select tests.create_user('s3.una@brazos.test',  'Una Client')  as una  \gset
 select tests.create_user('s3.ula@brazos.test',  'Ula Client')  as ula  \gset
+select tests.create_user('s3.kit@brazos.test',  'Kit Client')  as kit  \gset
+select tests.create_user('s3.kip@brazos.test',  'Kip Worker')  as kip  \gset
+select tests.create_user('s3.zed@brazos.test',  'Zed Nobody')  as zed  \gset
 update public.profiles set is_admin = true where id = :'ada';
 
 -- ---------------------------------------------------------------------------
@@ -325,7 +330,7 @@ select ok(
           < position('if not public.job_request_parties_ok(v_actor, p_worker_id) then' in s)
      from (select prosrc as s from pg_proc
             where oid = 'public.create_offer(integer,uuid,text,uuid,text,text,text,text,jsonb,jsonb,double precision,double precision,uuid)'::regprocedure) x),
-  '7c: the worker''s account lock comes after the argument checks, before any row lock and before the worker is read'
+  '7c: the worker''s account lock comes after the posting checks (amount, bid or offer, message, posting paused) and before the branch, so before any row lock and before the worker is read; the direct offer''s own checks come after it'
 );
 
 -- ---------------------------------------------------------------------------
@@ -527,6 +532,31 @@ select tests.authenticate_as(:'ada');
 select lives_ok(format($$ select public.unban_user(%L) $$, :'una'),
   '11f: once the held payment is decided, the unban goes through');
 select tests.clear_auth();
+
+-- ---------------------------------------------------------------------------
+-- 12. accept_offer: someone who is not a party of the offer is refused before any lock. FIXTURE
+--     SURGERY, DECLARED: Kit's post and Kip's bid are raw rows by the runner, so that neither of the
+--     two ever called anything in this transaction (their own guard would hold their locks).
+-- ---------------------------------------------------------------------------
+insert into public.jobs (client_id, title, description, category, location, budget_cents, status, visibility)   -- SURGERY
+values (:'kit', 'S3 kit open', 'probe row, rolled back', 'other', 'Probe Area', 5000, 'open', 'open_market') returning id as jk \gset
+select gen_random_uuid() as kof \gset
+insert into public.job_offers (id, job_id, offer_type, root_offer_id, customer_id, worker_id, author_id, awaiting_id,
+                               amount_cents, status)                                                              -- SURGERY
+values (:'kof', :'jk', 'marketplace_bid', :'kof', :'kit', :'kip', :'kip', :'kit', 4500, 'pending');
+select tests.authenticate_as(:'zed');
+select is(pg_temp.err_of(format('select public.accept_offer(%L)', :'kof')), 'P0001 | Offer not found | ',
+  '12a: a stranger who names an offer is refused with the same sentence as before');
+select tests.clear_auth();
+-- (A refused call's locks end with it, so one session cannot see whether it took them: 12c reads the
+-- order in the body.)
+select ok(
+  (select position('if v_job.id is null or v_actor not in (v_customer, v_worker) then' in s) > 0
+      and position('if v_job.id is null or v_actor not in (v_customer, v_worker) then' in s)
+          < position('perform public.lock_account(least(v_customer, v_worker), true);' in s)
+     from (select prosrc as s from pg_proc where oid = 'public.accept_offer(uuid)'::regprocedure) x),
+  '12b: accept_offer checks that the caller is a party right after its plain read, before the account locks'
+);
 
 -- ---------------------------------------------------------------------------
 -- 5. A read-only transaction (PostgREST runs a stable call so): the guard's shared lock is no write.

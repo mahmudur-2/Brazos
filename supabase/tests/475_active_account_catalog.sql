@@ -390,8 +390,9 @@ insert into access_pins values
   ('public.claim_notification_batch(integer)',                              '87a67fcce489158c672582ae5fa97475'),
   ('public.function_shape(oid)',                                            'a2ee5820ad07e1e9be9a979e0865c4d4'),
   ('public.active_guard_problem(oid)',                                      '6175984aa9ba32e8b34fdad4d948d3f1'),
-  -- S3 (account_state_lock): accepting again after the job was cancelled says so.
-  ('public.accept_offer(uuid)',                                             '1d5f4a26ba4bcc651bdcea90861f0ae6'),
+  -- S3 (account_state_lock): accepting again after the job was cancelled says so; a caller who is not
+  -- a party is refused before any lock (S3 review).
+  ('public.accept_offer(uuid)',                                             '8735f0ec4898c732f1b46e327cb2a214'),
   -- S3 (account_state_lock): a direct offer takes the worker's account lock too.
   ('public.create_offer(integer,uuid,text,uuid,text,text,text,text,jsonb,jsonb,double precision,double precision,uuid)', 'e5c28c315a2ff2bf4a513ee0788a9695'),
   ('public.counter_offer(uuid,integer)',                                    'bc49e2216f04e02a7faf2dae2a48cb9f'),

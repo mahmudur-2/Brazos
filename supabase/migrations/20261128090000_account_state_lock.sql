@@ -15,16 +15,28 @@
 -- THE LOCK ORDER (every function; 513 section 3 enforces the first two lines on the catalog):
 --   1. the caller's account lock, shared: the guard, the first statement;
 --   2. other accounts' locks, shared, before any row lock (accept_offer and counter_offer: both
---      parties, the lower id first; create_offer: the worker of a direct offer; set_payment_customer
---      and set_payment_account: the account they write for);
+--      parties, lower id then higher, AFTER step 1, so a caller who is the higher id takes his own
+--      first; create_offer: the worker of a direct offer, after the caller; set_payment_customer and
+--      set_payment_account: the account they write for);
 --      exclusive only in ban_user() and unban_user() (the target, after their caller's step 1),
 --      delete_my_account() (itself, first; exempt from the guard) and repair_suspended_jobs()
 --      (migration time only); none of them asks for another account lock after its exclusive one;
 --   3. job rows (by id when there are several);
 --   4. payment rows;
 --   5. job_offers, job_disputes and the other rows.
---   No new deadlock: an account lock waits only on an exclusive holder; an exclusive holder then waits
---   only on rows; a caller waiting on an account lock holds no row yet (steps 1 and 2 come first). The
+--   Deadlocks: a shared request waits on an exclusive holder, or behind an exclusive request already
+--   waiting for that account; an exclusive holder then waits only on rows; a caller waiting on an
+--   account lock holds no row yet (steps 1 and 2 come first). So only two cycles can form: (i) two
+--   callers that take the same two shared locks in opposite order while both accounts are being
+--   banned or deleted form a queue cycle; Postgres's deadlock check reorders that queue after
+--   deadlock_timeout (1 s here) and raises nothing; (ii) the key is (400500, hashtext(id)), 32 bits:
+--   two accounts can share one (about 1.2% for any pair at 10,000 accounts; about 0.0005% that one of
+--   two admins shares one with anybody); an admin who shares his key with the target and sends two
+--   bans of that target at once gets one 40P01, rolled back whole, while the other ban goes through;
+--   two unrelated accounts that share a key only wait for each other's ban or deletion. Every wait is
+--   short: a ban or a deletion holds the lock for milliseconds (4 ms in the two-session run), and
+--   PostgREST's roles end any wait with an error after 8 s (authenticator lock_timeout and
+--   authenticated statement_timeout, as the local stack sets them). The
 --   four trigger functions that reach a guarded function (notify_on_bid, snapshot_job_agreement,
 --   enforce_tip_ceiling, series_on_visit_change) fire on jobs UPDATE, bids INSERT and payments INSERT,
 --   which no client writes directly: they run inside a guarded call, whose lock they take again at
@@ -41,7 +53,9 @@
 -- 3. accept_offer(uuid), restated from 20261116400500_active_account_rule.sql: under the job and offer
 --    locks, before the accepted-offer shortcut, an accepted offer on a cancelled job is refused with
 --    'This job was cancelled, so this offer can no longer be accepted.' (a worker who retries from a
---    stale screen is no longer told he is hired). A hire that stands still answers with its job.
+--    stale screen is no longer told he is hired). A hire that stands still answers with its job. S3
+--    review: a caller who is not a party of the offer is refused ('Offer not found', as before) right
+--    after the plain read, before any account or row lock.
 -- 4. create_offer(...), restated from 20261116400500_active_account_rule.sql: a direct offer takes the
 --    worker's account lock, shared, after its argument checks and before it reads the worker or locks
 --    any row, so an offer and a ban or a deletion of the worker take turns: the offer then reads
@@ -184,7 +198,9 @@ begin
   -- LOCK ORDER: the two accounts (A8-02), then jobs, THEN job_offers — phase46's rule, unchanged.
   select job_id, customer_id, worker_id into v_job.id, v_customer, v_worker
   from public.job_offers where id = p_offer_id;
-  if v_job.id is null then
+  -- S3 review: a caller who is not a party is refused here, before any account or row lock (the same
+  -- check runs again under the locks below).
+  if v_job.id is null or v_actor not in (v_customer, v_worker) then
     raise exception 'Offer not found';
   end if;
 
