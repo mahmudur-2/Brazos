@@ -55,7 +55,8 @@
 -- refund failure reach refund_failed_before (5) and keeps a card dispute line only while something is
 -- left to decide (7); payment_unsettled_for and account_deletion_blockers hold neither party on the rest
 -- of a no-show refund by hand (6), free both on a held row whose refund is no longer owed and whose fee
--- is recorded (7) and the payee of an open dispute on a row that never paid them (8).
+-- is recorded (7) and the payee of an open dispute on a row that never paid them (8);
+-- refund_on_no_show_withdrawn leaves a refund recorded or asked with a reason as it is (13).
 -- Proof: supabase/tests/508_money_still_owed.sql.
 
 begin;
@@ -1018,9 +1019,12 @@ begin
   -- S4 (Codex P2-11): a refund made by hand outside the app makes the row partially_refunded, and
   -- charge.refunded writes refund_cents as what landed; only a refund the app asked (more than landed)
   -- stops the full refund now. A held row has nothing refunded, so for it nothing changes.
+  -- S4b (Gemini claim 13): nor a refund recorded (record_settlement_sent: refund_ref) or asked with a
+  -- reason; the row keeps it, and the rest is refund_outside_app's.
   if not found or v_payment.status not in ('held', 'partially_refunded')
      or coalesce(v_payment.refund_cents, 0) > coalesce(v_payment.refunded_cents, 0)
-     or coalesce(v_payment.transfer_cents, 0) > 0 then
+     or coalesce(v_payment.transfer_cents, 0) > 0
+     or v_payment.refund_ref is not null or v_payment.refund_reason is not null then
     return new;
   end if;
   update public.payments
@@ -1031,7 +1035,7 @@ begin
 end $$;
 revoke all on function public.refund_on_no_show_withdrawn() from public, anon, authenticated;
 comment on function public.refund_on_no_show_withdrawn() is
-  'The trigger job_disputes_refund_on_withdrawn: a withdrawn no-show claim (job cancelled customer_no_show) asks the whole charge back to the customer, no person needed, unless the app already asked a refund or a transfer. S4 (20261128030000): also after a refund made by hand outside the app (partially_refunded, refund_cents no more than the refunded total); the rest is then the owner''s line refund_partly_landed.';
+  'The trigger job_disputes_refund_on_withdrawn: a withdrawn no-show claim (job cancelled customer_no_show) asks the whole charge back to the customer, no person needed, unless the app already asked a refund or a transfer. S4 (20261128030000): also after a refund made by hand outside the app (partially_refunded, refund_cents no more than the refunded total); the rest is then the owner''s line refund_partly_landed. S4b (Gemini review of S4): not when a refund is recorded (refund_ref) or was asked with a reason (refund_reason).';
 
 -- ---------------------------------------------------------------------------
 -- 8. notify_attention_admins(), replaced from 20261116420000_admin_attention.sql. Same signature,

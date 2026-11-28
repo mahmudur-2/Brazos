@@ -18,7 +18,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(38);
+select plan(39);
 
 select tests.create_user('s4.customer@brazos.test', 'Sia Customer') as c1 \gset
 select tests.create_user('s4.worker@brazos.test',   'Sol Worker')   as w1 \gset
@@ -455,6 +455,25 @@ select tests.s4_dispute('evt_s4_g8b', 'charge.dispute.created', :'pg8', 'dp_s4_g
 select is(tests.s4_blocks(:'w1', :'jg8') || ' / ' || tests.s4_blocks(:'c1', :'jg8'),
   '<none> / payment_outgoing|Card dispute|A bank is reviewing a dispute about this payment. This account can be deleted after the bank decides.',
   'G8: the worker was never paid from it and may delete (was: blocked until the bank decides); the customer waits for the bank');
+
+-- G13: a refund by hand, recorded with record_settlement_sent while the no-show claim is open: the
+--      withdrawal leaves it as the refund asked.
+select tests.s4_hire('S4-G13 no-show, hand refund recorded', :'c1', :'w1', true) as jg13 \gset
+select tests.test_fund_job(:'jg13') as pg13 \gset
+select charge_amount_cents as cg13 from public.payments where id = :'pg13' \gset
+select tests.authenticate_as(:'w1');
+select public.mark_worker_arrival(:'jg13', 'arrived');
+select public.cancel_job(:'jg13', 'customer_no_show');
+select tests.clear_auth();
+select tests.s4_refunded('evt_s4_g13a', :'pg13', 1000);
+select public.record_settlement_sent(:'pg13', 'refund', 're_s4_g13', 1000);
+select id as dg13 from public.job_disputes where job_id = :'jg13' \gset
+select tests.authenticate_as(:'w1');
+select public.withdraw_job_dispute(:'dg13');
+select tests.clear_auth();
+select is(tests.s4_state(:'pg13') || ' | ' || tests.s4_lines(:'pg13'),
+  'partially_refunded/1000/null | refund_outside_app/' || (:cg13 - 1000)::text,
+  'G13: the recorded hand refund stays the refund asked, and the rest is the developer''s line (was: the whole charge asked under that refund''s id, "A refund was sent")');
 
 -- ---------------------------------------------------------------------------
 -- Z. The helper.
