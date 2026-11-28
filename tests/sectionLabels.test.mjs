@@ -90,6 +90,14 @@ test('[static] D7 review: a label in a third-of-the-phone tile shrinks to one li
   );
 });
 
+test('[static] look 1.3: the bid form\'s chip groups wear the shared field label, not a second label look', () => {
+  const composer = read('components/OfferComposer.tsx');
+  assert.doesNotMatch(composer, /chipLabel/);
+  assert.match(composer, /import \{ FieldLabel, TextField \} from '\.\/TextField';/);
+  assert.match(composer, /<FieldLabel>When can you start<\/FieldLabel>/);
+  assert.match(composer, /<FieldLabel>How long<\/FieldLabel>/);
+});
+
 test('[static] D7: the Filters section label is the eyebrow colour, not the muted grey', () => {
   assert.match(read('components/JobFilterSheet.tsx'), /sectionLabel: \{\s*\.\.\.EYEBROW_TYPE,\s*color: colors\.eyebrow,\s*\}/);
 });

@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Button } from './Button';
 import { Card } from './Card';
 import { Chip } from './Chip';
-import { TextField } from './TextField';
+import { FieldLabel, TextField } from './TextField';
 import { alertAsync } from '../lib/dialog';
 import { invalidateJobs } from '../lib/queryClient';
 import { userMessage } from '../lib/errorMessage';
@@ -411,7 +411,7 @@ export function OfferComposer({
             pointerEvents={chipsOk ? 'auto' : 'none'}
           >
             <View style={styles.chipGroup}>
-              <Text style={styles.chipLabel}>When can you start</Text>
+              <FieldLabel>When can you start</FieldLabel>
               <View style={styles.chipRow}>
                 <Chip
                   label="Today"
@@ -464,7 +464,7 @@ export function OfferComposer({
             </View>
 
             <View style={styles.chipGroup}>
-              <Text style={styles.chipLabel}>How long</Text>
+              <FieldLabel>How long</FieldLabel>
               <View style={styles.chipRow}>
                 {DURATION_OPTIONS.map((option) => (
                   <Chip
@@ -626,11 +626,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
   },
   chipGroup: {
     gap: spacing.sm,
-  },
-  chipLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.text,
   },
   chipRow: {
     flexDirection: 'row',
