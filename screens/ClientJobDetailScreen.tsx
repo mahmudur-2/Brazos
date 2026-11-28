@@ -33,6 +33,8 @@ import {
   declineOfferConfirmTitle,
 } from '../lib/offerCopy';
 import { OfferCard, offerActionInset } from '../components/OfferCard';
+import { EntranceView } from '../components/EntranceView';
+import { entranceSlot, useEntered } from '../hooks/useEntrance';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { HeldPulse, ReleasedTick } from '../components/MoneyMoment';
 import { JobOwnerActions } from '../components/JobOwnerActions';
@@ -606,6 +608,8 @@ export function ClientJobDetailScreen() {
   }, [user]);
 
   const sortedBids = useMemo(() => sortBidsForChip(pendingBids, sort), [pendingBids, sort]);
+  // Look order 1.4: the first bids cascade in, once (hooks/useEntrance.ts useEntered).
+  const bidsEntered = useEntered(sortedBids.length > 0);
 
   // 2026-09-26 (the refresh, audit M-5): the fee is shown BEFORE the accept,
   // from the same quote_job_price() the worker's composer and Checkout use —
@@ -1236,65 +1240,66 @@ export function ClientJobDetailScreen() {
               )}
 
               <View style={styles.bidList}>
-                {sortedBids.map(({ offer: bid }) => {
+                {sortedBids.map(({ offer: bid }, index) => {
                   // A const narrows ONCE and survives into the closures — the
                   // five `bid.worker!` assertions this replaces were sound
                   // only by inspection (hardening A8).
                   const worker = bid.worker;
                   const avatarUrl = worker?.avatar_url ?? null;
                   return (
-                    <OfferCard
-                      key={bid.id}
-                      variant="list"
-                      offer={bid}
-                      summary={summaries?.get(bid.worker_id) ?? null}
-                      allInCents={quotes[bid.amount_cents]?.total_cents ?? null}
-                      palette={emeraldColors}
-                      canAccept={canDecideBids}
-                      accepting={acceptingId === bid.id}
-                      disabled={acceptingId !== null && acceptingId !== bid.id}
-                      onAccept={() => confirmAccept(bid)}
-                      onOpenDetail={() =>
-                        navigation.navigate('BidDetail', { job, offerId: bid.id })
-                      }
-                      onViewProfile={
-                        worker
-                          ? () =>
-                              navigation.navigate('WorkerProfile', {
-                                workerId: worker.id,
-                                workerName: worker.full_name ?? undefined,
-                              })
-                          : undefined
-                      }
-                      onLongPressAvatar={
-                        avatarUrl ? () => setAvatarUri(avatarUrl) : undefined
-                      }
-                      canRehire={!!worker && rehirable.has(worker.id)}
-                      onHireAgain={
-                        worker
-                          ? () =>
-                              navigation.navigate('PostJob', {
-                                hireWorkerId: worker.id,
-                                hireWorkerName: worker.full_name ?? 'this worker',
-                              })
-                          : undefined
-                      }
-                      inPlace={{
-                        open: shownOpenBidId === bid.id,
-                        onToggle: () => setOpenBidId(shownOpenBidId === bid.id ? null : bid.id),
-                        ...bidTurn(bid),
-                        onDecline: () => setPendingDecline(bid),
-                        onCounter: () =>
-                          setCounterSheet({
-                            job,
-                            offer: bid,
-                            counterpartyName: worker?.full_name ?? 'this worker',
-                            countersRemaining: bidTurn(bid).countersLeft,
-                          }),
-                        // A2-M5 A9: past the booked time the card makes no "Open until" promise.
-                        windowOver,
-                      }}
-                    />
+                    <EntranceView key={bid.id} index={entranceSlot(index)} skip={bidsEntered}>
+                      <OfferCard
+                        variant="list"
+                        offer={bid}
+                        summary={summaries?.get(bid.worker_id) ?? null}
+                        allInCents={quotes[bid.amount_cents]?.total_cents ?? null}
+                        palette={emeraldColors}
+                        canAccept={canDecideBids}
+                        accepting={acceptingId === bid.id}
+                        disabled={acceptingId !== null && acceptingId !== bid.id}
+                        onAccept={() => confirmAccept(bid)}
+                        onOpenDetail={() =>
+                          navigation.navigate('BidDetail', { job, offerId: bid.id })
+                        }
+                        onViewProfile={
+                          worker
+                            ? () =>
+                                navigation.navigate('WorkerProfile', {
+                                  workerId: worker.id,
+                                  workerName: worker.full_name ?? undefined,
+                                })
+                            : undefined
+                        }
+                        onLongPressAvatar={
+                          avatarUrl ? () => setAvatarUri(avatarUrl) : undefined
+                        }
+                        canRehire={!!worker && rehirable.has(worker.id)}
+                        onHireAgain={
+                          worker
+                            ? () =>
+                                navigation.navigate('PostJob', {
+                                  hireWorkerId: worker.id,
+                                  hireWorkerName: worker.full_name ?? 'this worker',
+                                })
+                            : undefined
+                        }
+                        inPlace={{
+                          open: shownOpenBidId === bid.id,
+                          onToggle: () => setOpenBidId(shownOpenBidId === bid.id ? null : bid.id),
+                          ...bidTurn(bid),
+                          onDecline: () => setPendingDecline(bid),
+                          onCounter: () =>
+                            setCounterSheet({
+                              job,
+                              offer: bid,
+                              counterpartyName: worker?.full_name ?? 'this worker',
+                              countersRemaining: bidTurn(bid).countersLeft,
+                            }),
+                          // A2-M5 A9: past the booked time the card makes no "Open until" promise.
+                          windowOver,
+                        }}
+                      />
+                    </EntranceView>
                   );
                 })}
               </View>
