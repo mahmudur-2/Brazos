@@ -106,7 +106,6 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
 - A database rule "no account without a sign-in phone" (B12, part 2): it needs a new migration that
   replaces `handle_new_user`, and changes in `supabase/seed.sql`, `supabase/tests/_helpers.sql` and
   the tests that create email-only users.
-- Hide email sign-in on production builds (B12, the part still open).
 - A rule for a job that stays assigned or in progress while its money is held (ledger N2): nothing
   ends it and no money moves by itself; `payment_attention` lists it 7 days after its date window,
   or after the hire when it has no date. What should happen, and after how long, is a product
@@ -188,6 +187,47 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
 - Security alert (GitHub Dependabot 112, 2026-11-17): `picomatch` <= 4.0.7, high, no patched
   version yet. It comes only through the build and test tools of `expo` and `react-native`, not the
   app on the phone. Update when a patched version exists.
+- After the store build ships, cancel_job(job,'customer_cancelled') refuses with 'Update the app to
+  cancel this job.'; worker_cancelled and customer_no_show unchanged. (One small migration; old
+  builds still cancel through it until then.)
+- The account lock key is 32 bits: two accounts can share a key (about 1.2 % that any such pair
+  exists at 10,000 accounts). The harm is one wait or one retry, no wrong state.
+- Direct table writes in the moment of a ban are not held by the account lock; no money moves
+  through them.
+- `get_my_profile` (stable sql) can answer banned=true once when an unban commits during the call:
+  stale, it errs to "suspended", no rights gained.
+- A card set-up sheet (SetupIntent) opened before a suspension can still save a card on the person's
+  Stripe customer (audit P1-06, the set-up half); the card is only saved, no money moves.
+- A tip paid in the seconds around a ban becomes a refund with no message to the customer.
+- A card dispute lost after the worker was paid still costs the platform (S2 open risk).
+- Payout notes from S2b, not built: a hand transfer with no source on a row that has no charge id;
+  the gap between the database push and the function deploy of a Production press (press only when
+  no payout is in flight; recovery: look in Stripe, then `record_settlement_sent`); the payout
+  queue's rotation; the lock order; a dispute race.
+- Audit item P4-06 stays open (S4 did not take it). Every open card dispute is pushed once to the
+  admin at the payments timer's first run after the deploy.
+- Reports made before `20261128040000` may pair a quoted message, review or job with the wrong
+  person; new reports must name that thing's own job.
+- The payout fit check counts only refunds that have landed.
+- The late-cancel fee rests on the worker's own start mark alone (audit P2-05).
+- A completion photo entry must name an uploaded file: the server refuses a blank entry, but does
+  not check that the file exists.
+- The Earnings list after a payout was taken back: check what it shows.
+- Decide whether the payments pause also stops automatic releases.
+- The Stripe event scan of the payments timer keeps no resume position (audit P1-02); a gap shows
+  as one `event_scan_gap` line on the owner's list.
+- `deno check` of `supabase/functions/process-settlements/index.ts` shows 51 type errors (45 old
+  "row is unknown", 3 payload types, 3 from S7). Deploys do not type-check, so the code runs as
+  before; a types-only change, no behaviour.
+- Migration scan: `create policy` and `alter policy` are never flagged, though a narrower policy can
+  break an installed app (S9 part C5, dropped for time). The local database tests are the proof.
+- A screen left open more than 6 hours shows an empty proof box until it reloads (signed links last
+  6 hours).
+- Account deletion removes only the profile photo; the other uploaded files stay in storage.
+- A deleted account's second phone signs out with no explanation.
+- A password-reset link opened while the phone deletes its account does nothing, with no message.
+- `delete_my_account` could take the expected user id (optional, from A3).
+- A blocked worker's profile still shows "Send an Offer".
 
 ## Parked operator decisions
 
@@ -226,3 +266,8 @@ Not authorised for any run until the owner says so.
   disputes < charge) keep status refunded: with nothing asked they have no owner line and block no
   deletion; with a refund failure settled another way the rest is not owed; with a refund sent, the
   old line says refund the rest by hand. A developer corrects each by hand.
+- Before live Stripe keys: close by hand every unfunded or voided payment whose test-mode intent
+  Stripe can no longer read, and clear the stored Stripe test ids (S1b, audit claim 4.2).
+- On staging and on production after its press: `select public.repair_suspended_jobs();` closes the
+  posts and offers that slipped past a ban before `20261128090000`; deleted accounts need their own
+  check. A developer step, never a chat's.
