@@ -1088,6 +1088,18 @@ export function ProfileScreen() {
                               </PressScale>
                             ))
                           : null}
+                        {/* A7: whom you blocked, and the Unblock the block's confirm promises. */}
+                        <PressScale
+                          haptic={false}
+                          dim={PRESS_DIM}
+                          style={[styles.subRow, styles.rowDivider]}
+                          onPress={() => navigation.navigate('BlockedPeople')}
+                          accessibilityRole="button"
+                          accessibilityLabel="Blocked People"
+                        >
+                          <Text style={styles.subRowTitle} numberOfLines={1}>Blocked People</Text>
+                          <Ionicons name="chevron-forward" size={16} color={colors.textSubtle} />
+                        </PressScale>
                         <PressScale
                           haptic={false}
                           dim={PRESS_DIM}

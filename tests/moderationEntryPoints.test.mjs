@@ -99,6 +99,29 @@ test('A6 · wherever a person can be reported they can be blocked, through the o
   assert.match(link, /fetchRelation\(user\.id, reportedId\)\.then\(\(relation\) => \{\s*if \(active\) setBlocking\(relation\.blocking\);/);
 });
 
+test('A7 · a person can always see whom they blocked and unblock them, from Account & Safety', () => {
+  // The row sits inside the Account & Safety drop-down and opens its screen, as its neighbours do.
+  const profile = stripComments(read('screens/ProfileScreen.tsx'));
+  const panel = profile.slice(profile.indexOf('<DropdownBody open={safetyOpen}>'), profile.indexOf('</DropdownBody>', profile.indexOf('<DropdownBody open={safetyOpen}>')));
+  assert.match(panel, /<PressScale[\s\S]*?dim=\{PRESS_DIM\}[\s\S]*?onPress=\{\(\) => navigation\.navigate\('BlockedPeople'\)\}[\s\S]*?accessibilityLabel="Blocked People"[\s\S]*?>Blocked People<\/Text>/);
+
+  // One route, on the shared profile stack.
+  assert.equal((read('lib/navigation.ts').match(/BlockedPeople: undefined;/g) ?? []).length, 1);
+  const stacks = read('navigation/sharedStacks.tsx');
+  assert.match(stacks, /import \{ BlockedPeopleScreen \} from '\.\.\/screens\/BlockedPeopleScreen';/);
+  assert.match(stacks, /<ProfileStack\.Screen name="BlockedPeople" component=\{BlockedPeopleScreen\} \/>/);
+
+  // The list: this person's own blocks (blocks_select_involved), the public names the inbox reads,
+  // the one Unblock, then a fresh read; an empty list says so.
+  const screen = stripComments(read('screens/BlockedPeopleScreen.tsx'));
+  assert.match(screen, /<ScreenHeader title="Blocked People" onBack=\{goBackOrHome\} \/>/);
+  assert.match(screen, /const lists = await fetchMyModerationLists\(user\.id\);/);
+  assert.match(screen, /await fetchProfilesByIds\(\[\.\.\.lists\.blocking\]\)/);
+  assert.match(screen, /await unblockPerson\(user\.id, person\.id\);\s*await load\(\);/);
+  assert.match(screen, /title="Unblock"/);
+  assert.match(screen, /<EmptyState[\s\S]*?title="No Blocked People"[\s\S]*?body="People you block appear here\."/);
+});
+
 test('B3 · a blocked person leaves the feeds: open jobs, worker search, reviews', () => {
   const hook = stripComments(read('hooks/useHiddenUserIds.ts'));
   assert.match(hook, /useSyncExternalStore\(subscribeHiddenUsers, hiddenUserIds, hiddenUserIds\)/);

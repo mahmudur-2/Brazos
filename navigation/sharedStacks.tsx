@@ -31,6 +31,7 @@ import { PaymentMethodsScreen } from '../screens/PaymentMethodsScreen';
 import { PayoutsScreen } from '../screens/PayoutsScreen';
 import { ProfileReviewsScreen } from '../screens/ProfileReviewsScreen';
 import { AccountSafetyScreen } from '../screens/AccountSafetyScreen';
+import { BlockedPeopleScreen } from '../screens/BlockedPeopleScreen';
 import { ProfileDetailsScreen } from '../screens/ProfileDetailsScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import { ReviewAndTipScreen } from '../screens/ReviewAndTipScreen';
@@ -206,6 +207,7 @@ export function ProfileStackNavigator() {
           Profile is the shared account surface: deletion has to be reachable
           in BOTH modes, and this stack is mounted by both trees. */}
       <ProfileStack.Screen name="DeleteAccount" component={DeleteAccountScreen} />
+      <ProfileStack.Screen name="BlockedPeople" component={BlockedPeopleScreen} />
       {jobPageScreens([...CLIENT_JOB_SCREENS, 'Chat', 'WorkerJob'])}
     </ProfileStack.Navigator>
   );

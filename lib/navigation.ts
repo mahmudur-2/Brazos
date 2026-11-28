@@ -493,6 +493,8 @@ export type ProfileStackParamList = {
   /** Phase 67 — in-app account deletion (App Store Guideline 5.1.1(v)).
    *  Reached only from the Profile tab's destructive row, below Log out. */
   DeleteAccount: undefined;
+  /** A7: the people this account blocked, each with Unblock (Account & Safety). */
+  BlockedPeople: undefined;
 };
 
 export type ProfileStackNavigation = NativeStackNavigationProp<ProfileStackParamList>;
