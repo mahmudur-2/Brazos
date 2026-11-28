@@ -126,7 +126,7 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
 - Remove old rows from `admin_attention_seen` (the table only grows).
 - Pay the worker of a cancelled job by an admin decision in the app (today: refund only; the worker
   side is a developer step).
-- Remove the unused Button size 64 and the unused `buttonVariants`.
+- Remove the unused Button size 64.
 - App buttons for the admin lines that are developer steps today: `transfer_reversed` (job transfers;
   tips apart), `tip_payee_gone` (refund a tip whose worker is gone), `refund_failed` and
   `refund_failed_several` (mark a failed refund done).

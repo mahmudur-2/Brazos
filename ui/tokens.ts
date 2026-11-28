@@ -1559,21 +1559,6 @@ export const controls = metricGroup(CONTROL_DEFAULTS, {
   minTouchTarget: 44,
 } as const);
 
-/**
- * §I: "variants primary(forest/white), secondary(mint/forest), ghost,
- * light(white), danger, small". `small` is a size, not a variant, so it lives
- * on `controls` above; the five real variants are here.
- */
-export const buttonVariants = {
-  primary: { background: colors.forest, border: colors.forest, content: colors.onForest },
-  secondary: { background: colors.mint, border: colors.secondaryBorder, content: colors.forest },
-  ghost: { background: 'transparent', border: 'transparent', content: colors.forest },
-  light: { background: colors.surface, border: colors.line, content: colors.forest },
-  danger: { background: colors.dangerSurface, border: colors.dangerBorder, content: colors.danger },
-} as const;
-
-export type ButtonVariant = keyof typeof buttonVariants;
-
 // ---------------------------------------------------------------------------
 // Per-category identity accents (L-002)
 // ---------------------------------------------------------------------------
@@ -1745,21 +1730,4 @@ export const constantAccents = {
    * light set contains no coral at all.
    */
   referenceCoral: '#D54C2C',
-} as const;
-
-export const tokens = {
-  colors,
-  brand,
-  categoryAccents,
-  constantAccents,
-  materials,
-  spacing,
-  layout,
-  radius,
-  type,
-  fonts,
-  shadows,
-  glow,
-  controls,
-  buttonVariants,
 } as const;

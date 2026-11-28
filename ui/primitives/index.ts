@@ -26,7 +26,7 @@
 // --- Re-exported existing implementations (consolidated, not duplicated) ---
 
 /** §I "Button". Variants/sizes live on the component; ui/tokens.ts's
- *  `buttonVariants` + `controls` carry §I's canonical values for new work. */
+ *  `controls` carry §I's canonical values for new work. */
 export { Button } from '../../components/Button';
 
 /** §I "Card". */
