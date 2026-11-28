@@ -23,7 +23,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(30);
+select plan(35);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated, service_role;
@@ -226,8 +226,27 @@ select lives_ok(format($$ insert into public.reports (reporter_id, reported_id, 
 select lives_ok(format($$ insert into public.reports (reporter_id, reported_id, reason, subject_kind, subject_id)
                           values (%L, %L, 'other', 'profile', %L) $$, :'ria', :'wes', :'wes'),
   '5g: a profile reported with its own person is accepted; a report about a person alone is unchanged');
+select throws_ok(format($$ insert into public.reports (reporter_id, reported_id, reason, subject_kind, subject_id)
+                           values (%L, %L, 'other', 'profile', %L) $$, :'ria', :'cal', :'wes'), 'P0001',
+  'This could not be reported. Reload and try again.',
+  '5g2: a profile reported with another person is refused');
+select lives_ok(format($$ insert into public.reports (reporter_id, reported_id, reason) values (%L, %L, 'other') $$, :'ria', :'wes'),
+  '5g3: a report about a person alone (no subject) is accepted');
+-- S6b (Gemini review): the job a report names is the job of what it quotes.
+select throws_ok(format($$ insert into public.reports (reporter_id, reported_id, job_id, reason, subject_kind, subject_id)
+                           values (%L, %L, %L, 'harassment', 'message', %L) $$, :'ria', :'cal', :'jl', :'msg'), 'P0001',
+  'This could not be reported. Reload and try again.',
+  '5i: a message reported under another job is refused');
+select throws_ok(format($$ insert into public.reports (reporter_id, reported_id, job_id, reason, subject_kind, subject_id)
+                           values (%L, %L, %L, 'scam', 'job', %L) $$, :'ria', :'cal', :'jc', :'jl'), 'P0001',
+  'This could not be reported. Reload and try again.',
+  '5j: a job reported under another job is refused');
+select throws_ok(format($$ insert into public.reports (reporter_id, reported_id, job_id, reason, subject_kind, subject_id)
+                           values (%L, %L, %L, 'other', 'review', %L) $$, :'ria', :'cal', :'jc', :'rev'), 'P0001',
+  'This could not be reported. Reload and try again.',
+  '5k: a review reported under another job is refused');
 select tests.clear_auth();
-select is((select count(*) from public.reports r where r.reporter_id = :'ria'), 4::bigint,
+select is((select count(*) from public.reports r where r.reporter_id = :'ria'), 5::bigint,
   '5h: the refused reports wrote nothing');
 
 -- ---------------------------------------------------------------------------

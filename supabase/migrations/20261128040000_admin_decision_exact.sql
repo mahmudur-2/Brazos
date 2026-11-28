@@ -55,7 +55,8 @@
 --    a subject names that subject's author (a message's sender, a review's writer, a job's customer,
 --    the profile's own person; a portfolio_item has no table since lean_v1, so no author); otherwise
 --    'This could not be reported. Reload and try again.' It reads as the definer, so a review the reporter reads through a profile (not
---    the table) is found. A report about a person alone is unchanged.
+--    the table) is found. A report about a person alone is unchanged. S6b (Gemini review): a report that
+--    names a job and a message, review or job names that subject's own job, else the same sentence.
 --
 -- Additive under scripts/staging-scan.sh.
 
@@ -574,12 +575,22 @@ begin
   if v_author is distinct from new.reported_id then
     raise exception 'This could not be reported. Reload and try again.';
   end if;
+  -- S6b (Gemini review): a report that names a job names the job of what it quotes (a message of a
+  -- direct thread has none, so it names none).
+  if new.job_id is not null and new.subject_kind in ('message', 'review', 'job')
+     and new.job_id is distinct from (case new.subject_kind
+                                        when 'message' then (select m.job_id from public.messages m where m.id = new.subject_id)
+                                        when 'review' then (select r.job_id from public.reviews r where r.id = new.subject_id)
+                                        when 'job' then new.subject_id
+                                      end) then
+    raise exception 'This could not be reported. Reload and try again.';
+  end if;
   return new;
 end;
 $function$;
 revoke all on function public.report_subject_author() from public, anon, authenticated, service_role;
 comment on function public.report_subject_author() is
-  'S5 (P3-03): BEFORE INSERT OR UPDATE OF reported_id, subject_kind, subject_id on reports. A report with a subject must name its author: a message''s sender, a review''s writer, a job''s customer, or the profile''s own person (a portfolio_item has no table since lean_v1, so it has no author); otherwise ''This could not be reported. Reload and try again.'' A subject without its id or of an unknown kind is left to reports_subject_valid. Reads as the definer, so a subject the reporter sees only through a reader function (a review) is found. A report about a person alone (no subject) is unchanged. No client may call it.';
+  'S5 (P3-03): BEFORE INSERT OR UPDATE OF reported_id, subject_kind, subject_id on reports. A report with a subject must name its author: a message''s sender, a review''s writer, a job''s customer, or the profile''s own person (a portfolio_item has no table since lean_v1, so it has no author); otherwise ''This could not be reported. Reload and try again.'' A subject without its id or of an unknown kind is left to reports_subject_valid. Reads as the definer, so a subject the reporter sees only through a reader function (a review) is found. A report about a person alone (no subject) is unchanged. S6b: a report with a job and a message, review or job subject names that subject''s own job (the message''s, the review''s, the job itself), else the same sentence. No client may call it.';
 
 create trigger reports_subject_author
   before insert or update of reported_id, subject_kind, subject_id on public.reports
