@@ -367,7 +367,9 @@ insert into access_pins values
   -- (account_state_lock) restates it again (the suspended account's unpaid tips are voided; no suspension
   -- of the other party of the admin's own unsettled job; an account must be named).
   ('public.ban_user(uuid,uuid)',                                            '488ec51319250c82052e20763effda43'),
-  ('public.unban_user(uuid)',                                               '385ed3ae350a20cb7d97d321f6d1719b'),
+  -- S3 (account_state_lock): the unban takes the account lock, exclusive, and refuses an unban that
+  -- would release a held payment at once.
+  ('public.unban_user(uuid)',                                               '4203e29853f408d472891c7b219a67cd'),
   ('public.my_pending_offers()',                                            'cbef43ad1a9726805d90dc246a53df78'),
   ('public.admin_open_reports_v2()',                                        '6b847d0af3af8406771f3bfafaf2d22b'),
   ('public.dismiss_report(uuid)',                                           '275f8d8bd29630b6bd07ef9dacaee1de'),
@@ -380,8 +382,9 @@ insert into access_pins values
   ('public.notify_admins(text,text,text,jsonb,text)',                       '7cb457548415cf00dc72f7f108b9cac6'),
   ('public.notify_admins_on_report()',                                      'b6861ce3eca9dc326e47b07e9e267751'),
   -- S3 (account_state_lock) restates the guard (the caller's account lock, volatile, deleted first)
-  -- and the banned read (false for a deleted account), pinned here from that file on.
-  ('public.require_active_caller()',                                        '79240a46eadeb9c1ac92c3aa2e01df65'),
+  -- and the banned read (false for a deleted account), pinned here from that file on; the guard reads
+  -- the account in one statement (S3 review).
+  ('public.require_active_caller()',                                        '0dfe3184e733b9479cef5209eefe506b'),
   ('public.current_user_is_banned()',                                       'c4bd2e7a8863f2d7ef9504a5aa5bc139'),
   ('public.admit_user_call(uuid,text,integer,interval,boolean)',            '4b97cc045948e7966d7e085e944e37fe'),
   ('public.claim_notification_batch(integer)',                              '87a67fcce489158c672582ae5fa97475'),

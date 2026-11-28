@@ -15,6 +15,8 @@
 --   §9 the payout account is saved under the account lock, never for a suspended or deleted account.
 --   §10 ban_user: a suspended customer's unpaid tip is voided too; an admin cannot suspend the other
 --      party of his own job while its money is not settled; a suspension that names no account is refused.
+--   §11 unban_user: under the account lock, exclusive; never an unban that would release a held payment
+--      at once (its review window over).
 --   §5 (last) a guarded reader still answers in a read-only transaction (the shared lock is no write).
 --
 -- One session proves the locks are TAKEN, in which ORDER, and that each read is made again after them
@@ -26,13 +28,14 @@
 -- (a customer and a worker, §6); Cyd and Wren (§7);
 -- Cole (a customer), Tess (a worker he tipped, then suspended) and Tad (another worker, §8);
 -- Sam, Sib (suspended) and Sly (deleted), whose payout accounts the service role saves (§9); Cas and
--- Tim (a tip, §10a), Cal and Cob (customers of Ada's own done jobs, §10b-e). Everything rolls back.
+-- Tim (a tip, §10a), Cal and Cob (customers of Ada's own done jobs, §10b-e); Uri, Una and Ula (unbans, §11).
+-- Everything rolls back.
 \set tests_included 1
 \ir _helpers.sql
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(28);
+select plan(34);
 
 -- The account lock rows this backend holds for one account: the modes, in order (471's reader).
 create function pg_temp.account_locks(p_id uuid) returns text language sql as $$
@@ -80,6 +83,9 @@ select tests.create_user('s3.cas@brazos.test',  'Cas Client')  as cas  \gset
 select tests.create_user('s3.tim@brazos.test',  'Tim Worker')  as tim  \gset
 select tests.create_user('s3.cal@brazos.test',  'Cal Client')  as cal  \gset
 select tests.create_user('s3.cob@brazos.test',  'Cob Client')  as cob  \gset
+select tests.create_user('s3.uri@brazos.test',  'Uri Unban')   as uri  \gset
+select tests.create_user('s3.una@brazos.test',  'Una Client')  as una  \gset
+select tests.create_user('s3.ula@brazos.test',  'Ula Client')  as ula  \gset
 update public.profiles set is_admin = true where id = :'ada';
 
 -- ---------------------------------------------------------------------------
@@ -118,11 +124,15 @@ select ok(
       and position('if current_setting(''brazos.inactive_ok'', true) = v_uid::text then' in p.prosrc) > 0
       and position('perform public.lock_account(v_uid, true);' in p.prosrc)
           > position('if current_setting(''brazos.inactive_ok'', true) = v_uid::text then' in p.prosrc)
-      and position('if public.is_profile_active(v_uid) then' in p.prosrc)
+      and position('into v_active, v_suspended;' in p.prosrc)
           > position('perform public.lock_account(v_uid, true);' in p.prosrc)
       and position('from public.profiles p' in p.prosrc) > position('perform public.lock_account(v_uid, true);' in p.prosrc)
+      -- one statement reads the account (one snapshot): one profiles read, no second predicate call
+      and (length(p.prosrc) - length(replace(p.prosrc, 'from public.profiles', ''))) / length('from public.profiles') = 1
+      and (length(p.prosrc) - length(replace(p.prosrc, 'is_profile_active(', ''))) / length('is_profile_active(') = 1
+      and position('into v_active, v_suspended;' in p.prosrc) > position('from public.profiles p' in p.prosrc)
      from pg_catalog.pg_proc p where p.oid = 'public.require_active_caller()'::regprocedure),
-  '2a: the guard is volatile and reads the account only after the mark and the account lock'
+  '2a: the guard is volatile and reads the account only after the mark and the account lock, in one statement (one snapshot)'
 );
 
 -- ---------------------------------------------------------------------------
@@ -166,8 +176,8 @@ select is(
     where x.problem <> ''),
   'ban_user(uuid,uuid): exclusive; delete_my_account(): exclusive; '
   'repair_suspended_jobs(): exclusive; s3_red.exclusive(): exclusive; '
-  's3_red.row_first(): a row lock before the account lock',
-  '3a: every function that names the account lock takes it before its first row lock; only the ban, the deletion and the repair pass take it exclusive, each one account lock; the two red controls are listed'
+  's3_red.row_first(): a row lock before the account lock; unban_user(uuid): exclusive',
+  '3a: every function that names the account lock takes it before its first row lock; only the ban, the unban, the deletion and the repair pass take it exclusive, each one account lock; the two red controls are listed'
 );
 
 -- ---------------------------------------------------------------------------
@@ -394,6 +404,53 @@ select is(
   'Cal Client=false, Cob Client=true / report open',
   '10e: the refused suspension changed nothing, and the report that named no account stays open'
 );
+
+-- ---------------------------------------------------------------------------
+-- 11. unban_user: under the account lock, exclusive (an unban and a guarded call of the same person
+--     take turns), and never an unban that would release a held payment at once. FIXTURE SURGERY,
+--     DECLARED: Uri's suspension is banned = true set by the runner (a state ban_user leaves); the
+--     done jobs and their held payments are raw rows (471, 509).
+-- ---------------------------------------------------------------------------
+update public.profiles set banned = true where id = :'uri';                                         -- SURGERY
+select is(pg_temp.account_locks(:'uri'), null, '11a: before the unban, no account lock is held for Uri');
+select tests.authenticate_as(:'ada');
+select public.unban_user(:'uri');
+select tests.clear_auth();
+select is(pg_temp.account_locks(:'uri'), 'ExclusiveLock', '11b: unban_user holds the account''s lock, exclusive, as a ban and a deletion do');
+
+-- Una's done job is past its review window (completed 10 days ago); Ula's is not (1 hour ago). Both
+-- are suspended after the work was marked complete, so each payment is held for an admin's decision.
+insert into public.jobs (client_id, title, assigned_worker_id, status, completed_at, completion_told_at)
+values (:'una', 'S3 una done', :'tim', 'completed', now() - interval '10 days', now() - interval '10 days') returning id as ju1 \gset
+insert into public.jobs (client_id, title, assigned_worker_id, status, completed_at, completion_told_at)
+values (:'ula', 'S3 ula done', :'tim', 'completed', now() - interval '1 hour', now() - interval '1 hour') returning id as ju2 \gset
+insert into public.payments (job_id, payer_id, payee_id, amount_cents, platform_fee_cents, customer_fee_cents, provider, provider_ref, status, held_at)
+values (:'ju1', :'una', :'tim', 8000, 800, 600, 'stripe', 'pi_s3_una', 'held', now() - interval '11 days'),
+       (:'ju2', :'ula', :'tim', 8000, 800, 600, 'stripe', 'pi_s3_ula', 'held', now() - interval '2 hours');
+select tests.authenticate_as(:'ada');
+select public.ban_user(:'una');
+select public.ban_user(:'ula');
+select throws_ok(format($$ select public.unban_user(%L) $$, :'una'),
+  'P0001', 'This person has a finished job whose payment waits for a decision. Decide it on Needs Attention first, then unsuspend them.',
+  '11c: an unban that would release a held payment at once (its review window is over) is refused');
+select lives_ok(format($$ select public.unban_user(%L) $$, :'ula'),
+  '11d: an unban while the review window is still ahead goes through');
+select tests.clear_auth();
+select is(
+  (select string_agg(p.full_name || '=' || p.banned::text, ', ' order by p.full_name) from public.profiles p where p.id in (:'una', :'ula'))
+  || ' / ' || (select (public.auto_approval_deadline(:'ju2') > now())::text)
+  || ' / ' || (select string_agg(p.status::text || ' ' || (p.release_requested_at is null)::text, ', ' order by p.job_id = :'ju2')
+                 from public.payments p where p.job_id in (:'ju1', :'ju2')),
+  'Ula Client=false, Una Client=true / true / held true, held true',
+  '11e: the refused unban changed nothing; Ula''s payment waits for the review window again; neither payment was released'
+);
+-- Brazos decides Una's payment (resolve_job_dispute, the decision admin_decide_line makes, run by the
+-- runner as the developer's path), then the unban goes through.
+select public.resolve_job_dispute(:'ju1', 'worker', 'S3 probe decision');
+select tests.authenticate_as(:'ada');
+select lives_ok(format($$ select public.unban_user(%L) $$, :'una'),
+  '11f: once the held payment is decided, the unban goes through');
+select tests.clear_auth();
 
 -- ---------------------------------------------------------------------------
 -- 5. A read-only transaction (PostgREST runs a stable call so): the guard's shared lock is no write.

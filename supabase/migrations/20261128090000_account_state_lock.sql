@@ -17,9 +17,9 @@
 --   2. other accounts' locks, shared, before any row lock (accept_offer and counter_offer: both
 --      parties, the lower id first; create_offer: the worker of a direct offer; set_payment_customer
 --      and set_payment_account: the account they write for);
---      exclusive only in ban_user() (the target, after its caller's step 1), delete_my_account()
---      (itself, first; exempt from the guard) and repair_suspended_jobs() (migration time only); none
---      of them asks for another account lock after its exclusive one;
+--      exclusive only in ban_user() and unban_user() (the target, after their caller's step 1),
+--      delete_my_account() (itself, first; exempt from the guard) and repair_suspended_jobs()
+--      (migration time only); none of them asks for another account lock after its exclusive one;
 --   3. job rows (by id when there are several);
 --   4. payment rows;
 --   5. job_offers, job_disputes and the other rows.
@@ -34,7 +34,8 @@
 -- 1. require_active_caller(), restated from 20261116400500_active_account_rule.sql: after the mark,
 --    lock_account(caller, shared); then the reads. VOLATILE (was stable): a volatile function takes a
 --    fresh snapshot for each statement, so a read after the wait sees the ban or the deletion that
---    committed meanwhile (a stable one would read with the snapshot taken before the wait). A deleted
+--    committed meanwhile (a stable one would read with the snapshot taken before the wait); it reads
+--    the account in ONE statement (one snapshot), so no change between two reads can split it. A deleted
 --    account is answered 'account_inactive' even when it was suspended before it was deleted.
 -- 2. current_user_is_banned(), restated from 20260901000000_baseline.sql: false for a deleted account.
 -- 3. accept_offer(uuid), restated from 20261116400500_active_account_rule.sql: under the job and offer
@@ -60,6 +61,15 @@
 --    ('set_payment_account: the account is not active'; the person sees connect-onboarding's own
 --    'Could not start payout setup.'), so a payout set-up admitted just before a ban or a deletion
 --    saves no payout account after it.
+-- 7. unban_user(uuid), restated from 20261116400500_active_account_rule.sql: the account lock, exclusive,
+--    after the admin check (an unban and a guarded call of the same person take turns, so the guard's
+--    read cannot be split by an unban); and an unban that would make a held payment's automatic
+--    approval deadline already past (customer_suspended_hold: the customer was suspended after the work
+--    was marked complete, and the review window ended meanwhile) is refused ('This person has a finished
+--    job whose payment waits for a decision. Decide it on Needs Attention first, then unsuspend them.'):
+--    the next sweep would otherwise release it at once, with no person deciding. The deadline is
+--    auto_approval_deadline itself, read after the unban's own update. What an unban of a deleted
+--    account does is unchanged.
 --
 -- Additive under scripts/staging-scan.sh: no DROP, no top-level UPDATE or DELETE, no DO block.
 
@@ -75,6 +85,8 @@ set search_path = public, pg_temp
 as $function$
 declare
   v_uid uuid := auth.uid();
+  v_active boolean;
+  v_suspended boolean;
 begin
   if v_uid is null then
     -- A token that says "authenticated" but names nobody is refused; any other caller with no uid
@@ -98,13 +110,19 @@ begin
   -- snapshot each, this function being volatile) see it.
   perform public.lock_account(v_uid, true);
 
-  if public.is_profile_active(v_uid) then
+  -- S3: both answers in ONE statement, so one snapshot: a state change that commits between two reads
+  -- cannot make an active or a just-unsuspended caller read as deleted. A deleted account is no longer
+  -- active, also when it was suspended before it was deleted.
+  select public.is_profile_active(v_uid),
+         exists (select 1 from public.profiles p
+                  where p.id = v_uid and p.deleted_at is null and coalesce(p.banned, false))
+    into v_active, v_suspended;
+
+  if v_active then
     return;
   end if;
 
-  -- S3: a deleted account is no longer active, also when it was suspended before it was deleted.
-  if exists (select 1 from public.profiles p
-              where p.id = v_uid and p.deleted_at is null and coalesce(p.banned, false)) then
+  if v_suspended then
     raise exception using
       errcode = 'P0001',
       message = 'This account has been suspended for violating the Brazos community rules. Contact support if you think this is a mistake.',
@@ -686,5 +704,54 @@ revoke all on function public.set_payment_account(uuid, text) from public, anon,
 grant execute on function public.set_payment_account(uuid, text) to service_role;
 comment on function public.set_payment_account(uuid, text) is
   'service_role only (R5b connect-onboarding): stores this user''s provider account id once and returns the EFFECTIVE one. An id already recorded is never overwritten, so a race between two onboarding taps converges on a single account rather than orphaning one. S3 (account_state_lock): it takes the account lock (lock_account, shared) before it reads the account, and refuses a suspended or deleted account (''set_payment_account: the account is not active''), writing nothing.';
+
+
+-- 7. unban_user(): under the account lock, and never an unban that would release a held payment at once.
+CREATE OR REPLACE FUNCTION public.unban_user(p_target uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_held uuid[];
+begin
+  perform public.require_active_caller();
+  if not public.current_user_is_admin() then
+    raise exception 'Only admins may unban users';
+  end if;
+
+  -- S3 (account_state_lock): the account lock, exclusive, before any row is read or written, as a ban
+  -- and a deletion take it: an unban and a guarded call of the same person take turns.
+  perform public.lock_account(p_target, false);
+
+  -- S3: the done jobs of this customer whose payment is held for an admin's decision because of the
+  -- suspension (customer_suspended_hold, 20261128050000).
+  select array_agg(j.id order by j.id) into v_held
+    from public.jobs j
+    join public.payments p on p.job_id = j.id
+   where j.client_id = p_target
+     and public.customer_suspended_hold(j, p);
+
+  update public.profiles set banned = false where id = p_target;
+
+  -- S3: read after the update, auto_approval_deadline (the one rule) answers as for an active customer.
+  -- A deadline already past would release the payment at the next sweep, with no person deciding: the
+  -- unban is refused and the update above rolls back. A deadline still ahead is the customer's review
+  -- window again, so the unban goes through.
+  if exists (select 1 from unnest(coalesce(v_held, '{}'::uuid[])) as h(id)
+              where public.auto_approval_deadline(h.id) <= now()) then
+    raise exception 'This person has a finished job whose payment waits for a decision. Decide it on Needs Attention first, then unsuspend them.';
+  end if;
+
+  delete from public.banned_phones where banned_profile_id = p_target;
+end;
+$function$;
+
+revoke all on function public.unban_user(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.unban_user(uuid) to authenticated;
+
+comment on function public.unban_user(uuid) is
+  'Admin only (an ACTIVE admin, current_user_is_admin(); A3). Lifts the ban and frees the account''s banned phone numbers. It does not bring back a job the ban cancelled, an offer it settled or a series the series sweep stopped; the push tokens come back on at the account''s next signed-in launch (register_push_token). S3 (account_state_lock): it takes the account lock (lock_account, exclusive) first, as a ban and a deletion do; and it is refused (''This person has a finished job whose payment waits for a decision. Decide it on Needs Attention first, then unsuspend them.'', nothing changes) while a done job of the account, as customer, has its payment held for a decision (customer_suspended_hold) whose automatic approval deadline would already be past once the account is active.';
 
 commit;
