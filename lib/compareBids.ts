@@ -7,8 +7,7 @@
  * rows cannot swap between renders. No blended score, no match language —
  * anywhere. This module is the SINGLE ordering source (operator decision
  * 2026-08-18): the blended offerValueScore / "Best value" chip that lived in
- * lib/offers.ts is deleted, and ClientJobDetailScreen consumes these rules
- * exactly as CompareBidsScreen already did.
+ * lib/offers.ts is deleted, and ClientJobDetailScreen consumes these rules.
  */
 
 /**
@@ -103,9 +102,6 @@ export function sortBidsDeterministic<T extends CompareBid>(bids: readonly T[]):
   return [...bids].sort(compareBidsDefault);
 }
 
-/** The §5.4 rule, stated on screen exactly as implemented above. */
-export const BID_ORDER_RULE = 'Sorted by rating, then lowest price, then earliest bid.';
-
 // ---------------------------------------------------------------------------
 // Sort chips (operator decision 2026-08-18: one ordering rule, factual only)
 // ---------------------------------------------------------------------------
@@ -131,28 +127,6 @@ export function sortBidsForChip<T extends CompareBid>(
 ): T[] {
   if (chip !== 'price') return sortBidsDeterministic(bids);
   return [...bids].sort((a, b) => a.amount_cents - b.amount_cents || compareBidsDefault(a, b));
-}
-
-/**
- * §5.1 DEVIATION 2 — the only badge this surface may render. "HIGHEST RATED"
- * is a factual claim, so it fails closed: it needs at least two bids, a top
- * rating that is KNOWN and past the "New" threshold (`is_new` false — three
- * or more REVEALED reviews, the same bar the summary itself applies), and
- * every other bid's rating KNOWN and strictly lower. An unrated competitor
- * makes the comparison unknowable and kills the badge; so does any tie.
- * Never "best fit" — fit scoring is permanently rejected on this product.
- */
-export function highestRatedBadgeId(bids: readonly CompareBid[]): string | null {
-  if (bids.length < 2) return null;
-  const sorted = sortBidsDeterministic(bids);
-  const top = sorted[0];
-  const topRating = knownRating(top.worker);
-  if (topRating == null || top.worker?.is_new !== false) return null;
-  for (const other of sorted.slice(1)) {
-    const r = knownRating(other.worker);
-    if (r == null || r >= topRating) return null;
-  }
-  return top.id;
 }
 
 /**

@@ -699,8 +699,6 @@ test('T7: the worker Home stack keeps its routes, in order, minus BrowseJobs', (
     'NotificationSettings',
     'WorkerResults',
     'JobDetail',
-    'SubmitBid',
-    'BidSent',
     'Chat',
     'PostJob',
     'WorkerProfile',

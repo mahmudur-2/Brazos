@@ -155,16 +155,6 @@ test('the bid page past the booked window offers no accept or counter, keeps Dec
   assert.match(sql, /a BEFORE INSERT trigger on job_offers/);
 });
 
-test('the compare page past the booked window says the server\'s sentence in its framing line', () => {
-  const page = read('screens/CompareBidsScreen.tsx');
-  assert.match(page, /const windowOver = jobWindowOver\(\{ job, nowMs: serverNowMs\(\) \}\);/);
-  const framing = new Function('windowOver', 'BOOKED_TIME_PASSED', `return ${/<Text style=\{styles\.headerFraming\}>\s*\{([^}]+)\}\s*<\/Text>/.exec(page)[1]};`);
-  assert.equal(framing(true, BOOKED_TIME_PASSED), BOOKED_TIME_PASSED.customerAccept);
-  assert.equal(framing(false, BOOKED_TIME_PASSED), 'Price matters, but fit, reliability and included work determine value.');
-  // The page performs no write: each row still opens the bid page, which offers no accept after the window.
-  assert.doesNotMatch(page, /acceptOffer|counterOffer|declineOffer/);
-});
-
 test('the offer form past the booked window sends nothing and says the server\'s sentence for the side that sends', async () => {
   const form = read('components/OfferComposer.tsx');
   assert.match(form, /import \{ BOOKED_TIME_PASSED, jobWindowOver \} from '\.\.\/lib\/paymentRules';/);

@@ -9,8 +9,8 @@ import { dirname, join } from 'node:path';
  * Phase 5 guards — the negotiation surface.
  *
  * What must stay true:
- *   1. OfferComposer is the ONE offer-terms form. Screens 52 (Submit Bid) and
- *      30 (Counteroffer) render it whole; the hire wizard (screen 26's entry)
+ *   1. OfferComposer is the ONE offer-terms form. Screen 30 (Counteroffer)
+ *      renders it whole, JobDetail opens it as a sheet; the hire wizard (screen 26's entry)
  *      composes its shared amount field + validation. No screen regrows a
  *      parallel offer form.
  *   2. Every negotiation write goes through the lib/offers RPC wrappers —
@@ -18,25 +18,22 @@ import { dirname, join } from 'node:path';
  *   3. Submission is double-tap safe and failure preserves entered terms.
  *   4. Withdraw and expiry (§H.2, phase50) stay wired: the client helpers
  *      exist, reads carry expires_at, and lapsed offers render as expired.
- *   5. SubmitBid/BidSent are registered in EVERY stack that mounts JobDetail
- *      — the PostJob/WorkerHomeStack registration gap (crashed on device
- *      2026-08-10, since fixed) is the navigation failure this pins down.
+ *   5. JobDetail is registered in EVERY stack that mounts the worker's job
+ *      surfaces — the PostJob/WorkerHomeStack registration gap (crashed on
+ *      device 2026-08-10, since fixed) is the navigation failure this pins down.
  */
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFile(join(root, rel), 'utf8');
 
 test('OfferComposer is the canonical offer form for bid, counter, and hire terms', async () => {
-  const [composer, submitBid, counteroffer, postJob] = await Promise.all([
+  const [composer, counteroffer, postJob] = await Promise.all([
     read('components/OfferComposer.tsx'),
-    read('screens/SubmitBidScreen.tsx'),
     read('screens/CounterofferScreen.tsx'),
     read('screens/PostJobScreen.tsx'),
   ]);
 
-  // The two full-form contexts.
-  assert.match(submitBid, /<OfferComposer/);
-  assert.match(submitBid, /kind: 'bid'/);
+  // The full-form context.
   assert.match(counteroffer, /<OfferComposer/);
   assert.match(counteroffer, /kind: 'counter'/);
 
@@ -106,7 +103,7 @@ test('withdraw and expiry stay wired end to end on the client', async () => {
   assert.match(offerCard, /offer\.awaiting_id !== currentUserId/);
 });
 
-test('SubmitBid and BidSent are registered wherever JobDetail is mounted', async () => {
+test('JobDetail and the customer hire loop are registered where they are mounted', async () => {
   const [workerRoot, sharedStacks] = await Promise.all([
     read('navigation/WorkerRoot.tsx'),
     read('navigation/sharedStacks.tsx'),
@@ -114,10 +111,8 @@ test('SubmitBid and BidSent are registered wherever JobDetail is mounted', async
 
   // Worker Home stack.
   assert.match(workerRoot, /name="JobDetail"/);
-  assert.match(workerRoot, /name="SubmitBid"/);
-  assert.match(workerRoot, /name="BidSent"/);
 
-  // MyJobs and Map both mount JobDetail; each must carry the bid routes too.
+  // MyJobs and Map both mount JobDetail.
   const myJobs = sharedStacks.slice(
     sharedStacks.indexOf('function MyJobsStackNavigator'),
     sharedStacks.indexOf('function MessagesStackNavigator')
@@ -128,12 +123,10 @@ test('SubmitBid and BidSent are registered wherever JobDetail is mounted', async
     ['Map', map],
   ]) {
     assert.match(stack, /name="JobDetail"/, `${name} mounts JobDetail`);
-    assert.match(stack, /name="SubmitBid"/, `${name} must register SubmitBid`);
-    assert.match(stack, /name="BidSent"/, `${name} must register BidSent`);
   }
 
   // The customer hire loop lives with ClientJobDetail (MyJobs stack only).
-  for (const route of ['CompareBids', 'BidDetail', 'Counteroffer', 'Checkout', 'JobConfirmed']) {
+  for (const route of ['BidDetail', 'Counteroffer', 'Checkout', 'JobConfirmed']) {
     assert.match(myJobs, new RegExp(`name="${route}"`), `MyJobs registers ${route}`);
   }
 });

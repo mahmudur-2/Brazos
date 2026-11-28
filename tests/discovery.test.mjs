@@ -12,8 +12,8 @@ import { dirname, join } from 'node:path';
  *      lib/jobFilters functions: category scoping, the "no stated budget
  *      always passes a floor" rule, and every sort's edge behavior.
  *   2. The customer-mode reachability leak is CLOSED AT THE SCREEN:
- *      JobDetail delegates customers to MarketJobPreview, SubmitBid refuses
- *      customers outright, and MarketJobPreview contains zero worker
+ *      JobDetail delegates customers to MarketJobPreview, and
+ *      MarketJobPreview contains zero worker
  *      vocabulary (no payout, no fee math, no bid CTA).
  *   3. The results list and the filter sheet share one model source, so a
  *      future map surface filtering through the same lib keeps parity.
@@ -151,17 +151,6 @@ test('§10: MarketJobPreview carries zero worker vocabulary', async () => {
   assert.match(src, /switchToOtherMode/);
   // Location is the public approximate string only — never job_locations.
   assert.ok(!/job_locations|fetchJobLocation/.test(src), 'no exact-location read');
-});
-
-test('§10: SubmitBid refuses customer mode at the screen', async () => {
-  const src = await read('screens/SubmitBidScreen.tsx');
-  assert.match(src, /mode === 'customer'/);
-  assert.match(src, /switchToOtherMode/);
-  // The guard must return before OfferComposer can render.
-  assert.ok(
-    src.indexOf("mode === 'customer'") < src.indexOf('<OfferComposer'),
-    'guard must precede the composer'
-  );
 });
 
 test('the results list and the sheet share the one filter model', async () => {

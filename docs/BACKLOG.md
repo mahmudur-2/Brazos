@@ -118,7 +118,6 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
 - At the next Expo SDK upgrade: close the four dismissed Dependabot alerts (glob, minimatch,
   image-size, deepmerge). Their repairs need major versions that Expo SDK 54 cannot use; the packages
   run only on the build machine.
-- The screens BidDetail and CompareBids have no route that opens them: remove them or wire them.
 - The access lane's open review items (run ledger C14-06 to C14-08): one corrective migration file
   whose recipe is in the run ledger, and two proofs that can be fooled and need a stronger form.
 - Captions of sets that mix photos and a video: check the wording (found in a picture read).

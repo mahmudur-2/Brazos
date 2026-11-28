@@ -11,18 +11,15 @@ import { AdminAttentionScreen } from '../screens/AdminAttentionScreen';
 import { AdminReportsScreen } from '../screens/AdminReportsScreen';
 import { ApproveOrDisputeScreen } from '../screens/ApproveOrDisputeScreen';
 import { BidDetailScreen } from '../screens/BidDetailScreen';
-import { BidSentScreen } from '../screens/BidSentScreen';
 import { CellJobsScreen } from '../screens/CellJobsScreen';
 import { ChatScreen } from '../screens/ChatScreen';
 import { CheckoutScreen } from '../screens/CheckoutScreen';
 import { ClientJobDetailScreen } from '../screens/ClientJobDetailScreen';
-import { CompareBidsScreen } from '../screens/CompareBidsScreen';
 import { DeleteAccountScreen } from '../screens/DeleteAccountScreen';
 import { EarningsScreen } from '../screens/EarningsScreen';
 import { CounterofferScreen } from '../screens/CounterofferScreen';
 import { JobConfirmedScreen } from '../screens/JobConfirmedScreen';
 import { JobDetailScreen } from '../screens/JobDetailScreen';
-import { SubmitBidScreen } from '../screens/SubmitBidScreen';
 import { LegalDocumentScreen } from '../screens/LegalDocumentScreen';
 import { MapScreen } from '../screens/MapScreen';
 import { MessagesInboxScreen } from '../screens/MessagesInboxScreen';
@@ -80,7 +77,6 @@ const ProfileStack = createNativeStackNavigator<ProfileStackParamList>();
 type JobPageParamList = Pick<
   MyJobsStackParamList,
   | 'ClientJobDetail'
-  | 'CompareBids'
   | 'BidDetail'
   | 'Counteroffer'
   | 'Checkout'
@@ -90,8 +86,6 @@ type JobPageParamList = Pick<
   | 'Chat'
   | 'WorkerJob'
   | 'JobDetail'
-  | 'SubmitBid'
-  | 'BidSent'
 > &
   Pick<ProfileStackParamList, 'Payouts'> &
   Pick<WorkerHomeStackParamList, 'WorkerResults'>;
@@ -100,7 +94,6 @@ const JobPageStack = createNativeStackNavigator<JobPageParamList>();
 
 const JOB_PAGE_SCREENS: Record<keyof JobPageParamList, ReactElement> = {
   ClientJobDetail: <JobPageStack.Screen key="ClientJobDetail" name="ClientJobDetail" component={ClientJobDetailScreen} getId={({ params }) => params?.job?.id} />,
-  CompareBids: <JobPageStack.Screen key="CompareBids" name="CompareBids" component={CompareBidsScreen} />,
   BidDetail: <JobPageStack.Screen key="BidDetail" name="BidDetail" component={BidDetailScreen} />,
   Counteroffer: <JobPageStack.Screen key="Counteroffer" name="Counteroffer" component={CounterofferScreen} />,
   Checkout: <JobPageStack.Screen key="Checkout" name="Checkout" component={CheckoutScreen} />,
@@ -110,8 +103,6 @@ const JOB_PAGE_SCREENS: Record<keyof JobPageParamList, ReactElement> = {
   Chat: <JobPageStack.Screen key="Chat" name="Chat" component={ChatScreen} />,
   WorkerJob: <JobPageStack.Screen key="WorkerJob" name="WorkerJob" component={WorkerJobScreen} getId={({ params }) => params?.jobId} />,
   JobDetail: <JobPageStack.Screen key="JobDetail" name="JobDetail" component={JobDetailScreen} />,
-  SubmitBid: <JobPageStack.Screen key="SubmitBid" name="SubmitBid" component={SubmitBidScreen} />,
-  BidSent: <JobPageStack.Screen key="BidSent" name="BidSent" component={BidSentScreen} />,
   Payouts: <JobPageStack.Screen key="Payouts" name="Payouts" component={PayoutsScreen} />,
   WorkerResults: <JobPageStack.Screen key="WorkerResults" name="WorkerResults" component={WorkerResultsScreen} />,
 };
@@ -122,7 +113,7 @@ export function jobPageScreens(names: readonly (keyof JobPageParamList)[]) {
 }
 
 /** P13: the customer's own job and its hire-and-pay loop (ClientJobDetail and every screen it opens). */
-export const CLIENT_JOB_SCREENS = ['ClientJobDetail', 'CompareBids', 'BidDetail', 'Counteroffer', 'Checkout', 'JobConfirmed', 'ApproveOrDispute', 'ReviewAndTip'] as const;
+export const CLIENT_JOB_SCREENS = ['ClientJobDetail', 'BidDetail', 'Counteroffer', 'Checkout', 'JobConfirmed', 'ApproveOrDispute', 'ReviewAndTip'] as const;
 
 export function MyJobsStackNavigator() {
   return (
@@ -136,10 +127,7 @@ export function MyJobsStackNavigator() {
       <MyJobsStack.Screen name="JobDetail" component={JobDetailScreen} />
       {/* Phase 5 — worker bid entry rides along wherever JobDetail is mounted
           (the PostJob/WorkerHomeStack gap is the failure mode this avoids). */}
-      <MyJobsStack.Screen name="SubmitBid" component={SubmitBidScreen} />
-      <MyJobsStack.Screen name="BidSent" component={BidSentScreen} />
       {/* Phase 5 — the customer hire loop lives with ClientJobDetail. */}
-      <MyJobsStack.Screen name="CompareBids" component={CompareBidsScreen} />
       <MyJobsStack.Screen name="BidDetail" component={BidDetailScreen} />
       <MyJobsStack.Screen name="Counteroffer" component={CounterofferScreen} />
       <MyJobsStack.Screen name="Checkout" component={CheckoutScreen} />
@@ -165,7 +153,7 @@ export function MessagesStackNavigator() {
       <MessagesStack.Screen name="PostJob" component={PostJobScreen} />
       <MessagesStack.Screen name="WorkerProfile" component={WorkerProfileScreen} />
       <MessagesStack.Screen name="ProfileReviews" component={ProfileReviewsScreen} />
-      {jobPageScreens([...CLIENT_JOB_SCREENS, 'WorkerJob', 'JobDetail', 'SubmitBid', 'BidSent', 'Payouts'])}
+      {jobPageScreens([...CLIENT_JOB_SCREENS, 'WorkerJob', 'JobDetail', 'Payouts'])}
     </MessagesStack.Navigator>
   );
 }
@@ -176,8 +164,6 @@ export function MapStackNavigator() {
       <MapStack.Screen name="MapMain" component={MapScreen} />
       <MapStack.Screen name="CellJobs" component={CellJobsScreen} />
       <MapStack.Screen name="JobDetail" component={JobDetailScreen} />
-      <MapStack.Screen name="SubmitBid" component={SubmitBidScreen} />
-      <MapStack.Screen name="BidSent" component={BidSentScreen} />
       {/* Phase 7 — pre-hire chat from the own-bid card, same JobDetail rule. */}
       <MapStack.Screen name="Chat" component={ChatScreen} />
       <MapStack.Screen name="PostJob" component={PostJobScreen} />

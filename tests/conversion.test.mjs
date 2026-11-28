@@ -260,33 +260,6 @@ test('§5.4 · ClientJobDetail consumes the one ordering source; the blended sor
   assert.ok(!card.includes('isBestValue'), 'the badge prop left the card');
 });
 
-test('§5.1 · HIGHEST RATED fails closed: ties, thin records, and unknowns kill it', async () => {
-  const { highestRatedBadgeId } = await compareBidsModule;
-
-  const top = bid('top', 6000, 4.9, 5);
-  const mid = bid('mid', 5000, 4.5, 7);
-  const low = bid('low', 4000, 4.0, 3);
-
-  // The clean case: strictly higher than every KNOWN rival rating, 3+ reviews.
-  assert.equal(highestRatedBadgeId([mid, top, low]), 'top');
-
-  // A tie at the top — no badge.
-  const tie = bid('tie', 7000, 4.9, 6);
-  assert.equal(highestRatedBadgeId([top, tie, low]), null);
-
-  // Top rating built on fewer than 3 reviews — no badge.
-  const thin = bid('thin', 3000, 5.0, 2);
-  assert.equal(highestRatedBadgeId([thin, mid]), null);
-
-  // Any UNRATED rival makes the comparison unknowable — no badge.
-  const unrated = bid('u', 2000, null, 0);
-  assert.equal(highestRatedBadgeId([top, unrated]), null);
-
-  // A lone bid has nobody to out-rate — no badge.
-  assert.equal(highestRatedBadgeId([top]), null);
-  assert.equal(highestRatedBadgeId([]), null);
-});
-
 test('§5.3 · null on_time_pct never renders as 0%, and the completed figure is a SUM', async () => {
   const { onTimePercent, totalCompletedJobs, trustRowFor } = await compareBidsModule;
 
@@ -310,37 +283,6 @@ test('§5.3 · null on_time_pct never renders as 0%, and the completed figure is
   assert.equal(unknown.kind, 'facts');
   assert.equal(unknown.onTimePct, null);
   assert.equal(unknown.completedJobs, null, 'unknown stays unknown — renders nothing');
-});
-
-test('§5 · the screen states the order, renders no ranking claim and no stray percentage [static]', async () => {
-  const screen = await read('screens/CompareBidsScreen.tsx');
-  const lib = await read('lib/compareBids.ts');
-
-  // The stated rule is the implemented rule's own constant.
-  assert.match(lib, /BID_ORDER_RULE = 'Sorted by rating, then lowest price, then earliest bid\.'/);
-  assert.match(screen, /\{BID_ORDER_RULE\}/);
-
-  // No ranking language, no blended score, no second acceptance path.
-  assert.doesNotMatch(screen, /best value|best fit|top pick|recommended|suggested/i);
-  assert.ok(!screen.includes('sortOffers'), 'the blended sort left this surface');
-  assert.ok(!screen.includes('bestValueOfferId'), 'the value badge left this surface');
-  assert.ok(!screen.includes('OFFER_SORT_OPTIONS'), 'no user-selectable ranking modes');
-  // Comments may (and do) NAME the assignment rule; the CODE must not touch
-  // it — acceptance stays one deliberate step away, on Bid Detail.
-  const screenCode = stripComments(screen);
-  assert.ok(
-    !screenCode.includes('accept_offer') && !screenCode.includes('acceptOffer'),
-    'acceptance stays on Bid Detail'
-  );
-  assert.match(screen, /navigation\.navigate\('BidDetail'/, 'rows route to the existing path');
-
-  // The offer message is one line.
-  assert.match(screen, /rowPitch\} numberOfLines=\{1\}/);
-
-  // The only percent on this screen is on_time_pct's own rendering.
-  assert.ok(!screen.includes('completionPercent'), 'completion% left this surface');
-  const strippedPercents = screen.replace(/% on time/g, '');
-  assert.ok(!strippedPercents.includes('%'), 'no percentage that is not on_time_pct');
 });
 
 // ---------------------------------------------------------------------------

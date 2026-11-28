@@ -170,7 +170,6 @@ export type CustomerHomeStackParamList = {
   /** E5: a notification's job opens on this stack when the person is on Home (the feed), with every
    *  screen it leads to; the same params as on My Jobs. */
   ClientJobDetail: MyJobsStackParamList['ClientJobDetail'];
-  CompareBids: MyJobsStackParamList['CompareBids'];
   BidDetail: MyJobsStackParamList['BidDetail'];
   Counteroffer: MyJobsStackParamList['Counteroffer'];
   Checkout: MyJobsStackParamList['Checkout'];
@@ -232,15 +231,9 @@ export type WorkerHomeStackParamList = {
   /** P6: `bidSent` — the bid form went back here after sending; the bid card says so. */
   JobDetail: { job: OpenJob; bidSent?: boolean };
   /** Phase 7 — pre-hire chat from the worker's own-bid card. Registered
-   *  alongside JobDetail in every stack that mounts it (the SubmitBid rule):
+   *  alongside JobDetail in every stack that mounts it:
    *  an offer links the pair, and the chat entry lives on the offer surface. */
   Chat: ChatTargetParams;
-  /** Screen 52 — the OfferComposer's marketplace-bid entry (Phase 5).
-   *  Registered alongside JobDetail in every stack that mounts it. */
-  SubmitBid: { job: OpenJob };
-  /** Screen 53 — bid confirmation (Phase 5). SubmitBid replaces itself with
-   *  this, so Back cannot land on a re-submittable form. */
-  BidSent: { jobTitle: string; amountCents: number; offerId: string };
   WorkerProfile: { workerId: string; workerName?: string };
   ProfileReviews: { userId: string; name?: string; role: 'worker' | 'customer' | 'both' };
   /**
@@ -314,10 +307,6 @@ export type MyJobsStackParamList = {
   WorkerJob: { jobId: string; intent?: 'route' };
   /** P6: `bidSent` — the bid form went back here after sending; the bid card says so. */
   JobDetail: { job: OpenJob; bidSent?: boolean };
-  SubmitBid: { job: OpenJob };
-  BidSent: { jobTitle: string; amountCents: number; offerId: string };
-  /** Screen 28 — the comparison surface over a job's pending bids (Phase 5). */
-  CompareBids: { job: Job };
   /** Screen 29 — one bid's full terms and proof, with accept/counter/decline. */
   BidDetail: { job: Job; offerId: string };
   /** Screen 30 — OfferComposer's counter entry from the customer bid surfaces.
@@ -412,8 +401,6 @@ export type MapStackParamList = {
   CellJobs: { ilat: number; ilng: number; count: number };
   /** P6: `bidSent` — the bid form went back here after sending; the bid card says so. */
   JobDetail: { job: OpenJob; bidSent?: boolean };
-  SubmitBid: { job: OpenJob };
-  BidSent: { jobTitle: string; amountCents: number; offerId: string };
   /** Phase 7 — pre-hire chat from the worker's own-bid card (the JobDetail
    *  rule: registered wherever JobDetail is). */
   Chat: ChatTargetParams;
@@ -625,15 +612,6 @@ export type ProfileReviewsRouteParamList = {
 // stack.
 export type WorkerSearchRouteParamList = {
   WorkerSearch: { query?: string; category?: string; autoFocus?: boolean } | undefined;
-};
-
-// SubmitBid/BidSent are registered in every stack that mounts JobDetail
-// (worker Home, MyJobs, Map) — same standalone-type treatment as
-// Chat/JobDetail/PostJob, and for the same reason: the screens need their own
-// params and goBack(), not a parent stack's full list.
-export type SubmitBidRouteParamList = { SubmitBid: { job: OpenJob } };
-export type BidSentRouteParamList = {
-  BidSent: { jobTitle: string; amountCents: number; offerId: string };
 };
 
 export type PostJobRouteParamList = {

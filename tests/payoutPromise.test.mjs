@@ -187,7 +187,6 @@ const NO_PROMISE = {
     ['C', 'no protected payment: the worker is paid only once it is protected and released', /^The work is finished, but the worker can’t be paid until the payment is protected and then released\.$/],
     ['F', 'released', /^Payment Released$/],
   ],
-  'screens/CompareBidsScreen.tsx': [['G', 'a protection tile: evidence before release', /^Before release$/]],
   'screens/DeleteAccountScreen.tsx': [['G', 'the payout account outlives the account', /^Your payout account stays open until every payment still owed to you has reached it — nothing you earned is lost with the account\.$/]],
   'screens/EarningsScreen.tsx': [
     ['N', 'the screen title', /^Earnings & Payouts$/],
