@@ -32,9 +32,10 @@
 --     blind-period one included, and every signed-in reader may read them. NOT HERE (BACKLOG): the
 --     values stored before this file stay until that account's reviews change; revoking the two
 --     columns from authenticated is a flagged statement. NEW profile_readable(uuid), the
---     profiles_hide_suspended rule as a function; client_job_stats, worker_job_stats and
---     profile_review_summaries (restated) answer for a person the caller may not see as for an
---     unknown id.
+--     profiles_hide_suspended rule without its tombstone branch, so a suspended or deleted account is
+--     shown only to its past job partners; client_job_stats, worker_job_stats, profile_review_summaries,
+--     profile_review_summary and profile_reviews (restated) answer for a person the caller may not see
+--     as for an unknown id: no counts, no reviews.
 -- R4b. A push claimed for a recipient went out even if, in the seconds before it left, the phone was
 --     registered to the next person or the account was deleted (its message preview on his phone).
 --     NEW push_targets_current(jsonb), service role only: send-push asks it right before each Expo
@@ -239,12 +240,11 @@ set search_path = public, pg_temp
 as $function$
   select p_id = auth.uid()
       or public.is_profile_active(p_id)
-      or exists (select 1 from public.profiles p where p.id = p_id and p.deleted_at is not null)
       or public.profile_visible(p_id);
 $function$;
 revoke all on function public.profile_readable(uuid) from public, anon, authenticated, service_role;
 comment on function public.profile_readable(uuid) is
-  'S8 R3 (private_data): the profiles_hide_suspended rule as a function, for the definer functions that read another person''s statistics: the caller herself, an active account, a deleted account''s tombstone, or the other party of a job with a hire (profile_visible). No client right: only those functions call it.';
+  'S8 R3 (private_data): whose reviews and statistics a definer function may hand the caller: the caller herself, an active account, or the other party of a job with a hire (profile_visible). A suspended or deleted account is shown only to its past job partners; to anyone else it reads as an unknown id. Unlike the profiles_hide_suspended row rule, a deleted account''s tombstone gives no right: the tombstone row says only "Deleted user". No client right: only those functions call it.';
 
 create or replace function public.recompute_profile_rating()
 returns trigger
@@ -396,6 +396,7 @@ begin
     join public.jobs j on j.id = r.job_id
     where r.reviewee_id = u.id
       and auth.uid() is not null
+      and public.profile_readable(u.id)
       and public.review_is_revealed(r.job_id, r.reviewer_id, r.reviewee_id, r.created_at)
       and case p_role
             when 'worker' then j.assigned_worker_id = r.reviewee_id
@@ -412,6 +413,109 @@ grant execute on function public.profile_review_summaries(uuid[],text) to authen
 
 comment on function public.profile_review_summaries(uuid[],text) is
   'n6: the batch form of profile_review_summary for list surfaces (compare bids, worker search, saved workers, search scoring) — one row per distinct id in p_users, ordered by user_id. Same visibility (any signed-in user; refused to anon), same reveal rule (review_is_revealed: counterpart written or 7 days old), same shrinkage — shown_average = (5m + sum)/(5 + n) with m the platform-wide revealed average for the role, 4.5 when the platform has none — and the same is_new under three revealed reviews. completed_jobs (worker_job_stats'' predicate for the worker role, client_job_stats'' completed predicate for the customer role) and on_time_pct (profiles.on_time_pct; null when unknown, never zero) ride along so the client makes one call per list. S8 R3 (private_data): for a person the caller may not see (profile_readable) those two read as for an unknown id: 0 and null.';
+
+-- public.profile_review_summary(uuid,text)
+CREATE OR REPLACE FUNCTION public.profile_review_summary(p_user uuid, p_role text DEFAULT 'worker'::text)
+ RETURNS TABLE(total integer, average numeric, five integer, four integer, three integer, two integer, one integer, shown_average numeric, is_new boolean)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_m numeric;
+begin
+  perform public.require_active_caller();
+  if p_role not in ('worker', 'customer') then
+    raise exception 'Role must be worker or customer';
+  end if;
+  -- D4: the platform prior m — the average rating over ALL revealed reviews
+  -- of this role, anyone's; 4.5 when the platform has none yet.
+  select avg(r.rating)::numeric into v_m
+  from public.reviews r
+  join public.jobs j on j.id = r.job_id
+  where public.review_is_revealed(r.job_id, r.reviewer_id, r.reviewee_id, r.created_at)
+    and case p_role
+          when 'worker' then j.assigned_worker_id = r.reviewee_id
+          else j.client_id = r.reviewee_id
+        end;
+  v_m := coalesce(v_m, 4.5);
+
+  return query
+  select
+    count(*)::integer,
+    round(avg(r.rating)::numeric, 2),
+    count(*) filter (where r.rating = 5)::integer,
+    count(*) filter (where r.rating = 4)::integer,
+    count(*) filter (where r.rating = 3)::integer,
+    count(*) filter (where r.rating = 2)::integer,
+    count(*) filter (where r.rating = 1)::integer,
+    -- D4: shrinkage toward the prior with weight 5 — (5m + sum) / (5 + n).
+    (5 * v_m + coalesce(sum(r.rating), 0)) / (5 + count(*)),
+    count(*) < 3
+  from public.reviews r
+  join public.jobs j on j.id = r.job_id
+  where r.reviewee_id = p_user
+    and auth.uid() is not null
+    and public.profile_readable(p_user)
+    and public.review_is_revealed(r.job_id, r.reviewer_id, r.reviewee_id, r.created_at)
+    and case p_role
+          when 'worker' then j.assigned_worker_id = r.reviewee_id
+          else j.client_id = r.reviewee_id
+        end;
+end;
+$function$;
+
+revoke all on function public.profile_review_summary(uuid,text) from public, anon, authenticated, service_role;
+grant execute on function public.profile_review_summary(uuid,text) to authenticated;
+
+comment on function public.profile_review_summary(uuid,text) is
+  'D4 (R8a): the rating header over REVEALED reviews of one role. shown_average = (5m + sum)/(5 + n) with m the platform-wide revealed average for that role (4.5 when the platform has none); is_new under three revealed reviews. average stays the raw per-user mean the distribution below it explains. S8 (private_data): a person the caller may not see (profile_readable: a suspended or deleted account, but for its past job partners) reads as an unknown id: no reviews.';
+
+-- public.profile_reviews(uuid,integer,integer,text)
+CREATE OR REPLACE FUNCTION public.profile_reviews(p_user uuid, p_limit integer DEFAULT 20, p_offset integer DEFAULT 0, p_role text DEFAULT 'worker'::text)
+ RETURNS TABLE(id uuid, rating integer, comment text, photos jsonb, created_at timestamp with time zone, reviewer_id uuid, reviewer_name text, reviewer_avatar_url text, job_category text)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+begin
+  perform public.require_active_caller();
+  if p_role not in ('worker', 'customer') then
+    raise exception 'Role must be worker or customer';
+  end if;
+  return query
+  select
+    r.id,
+    r.rating,
+    r.comment,
+    r.photos,
+    r.created_at,
+    r.reviewer_id,
+    p.full_name,
+    p.avatar_url,
+    j.category::text
+  from public.reviews r
+  join public.profiles p on p.id = r.reviewer_id
+  join public.jobs j on j.id = r.job_id
+  where r.reviewee_id = p_user
+    and auth.uid() is not null
+    and public.profile_readable(p_user)
+    and public.review_is_revealed(r.job_id, r.reviewer_id, r.reviewee_id, r.created_at)
+    and case p_role
+          when 'worker' then j.assigned_worker_id = r.reviewee_id
+          else j.client_id = r.reviewee_id
+        end
+  order by r.created_at desc
+  limit least(greatest(coalesce(p_limit, 20), 1), 50)
+  offset greatest(coalesce(p_offset, 0), 0);
+end;
+$function$;
+
+revoke all on function public.profile_reviews(uuid,integer,integer,text) from public, anon, authenticated, service_role;
+grant execute on function public.profile_reviews(uuid,integer,integer,text) to authenticated;
+
+comment on function public.profile_reviews(uuid,integer,integer,text) is
+  'D3 (R8a): one page of REVEALED reviews about p_user in the requested role — worker reviews are those where the job''s assigned worker was the reviewee, customer reviews those where the job''s client was. The join to jobs is the role derivation; there is no role column. S8 (private_data): none about a person the caller may not see (profile_readable: a suspended or deleted account, but for its past job partners), as for an unknown id.';
 
 -- 5. R4b: which claimed phones are still the recipient's, asked right before a push leaves.
 create function public.push_targets_current(p_pairs jsonb)

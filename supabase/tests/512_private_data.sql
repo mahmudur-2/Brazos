@@ -9,7 +9,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(35);
+select plan(42);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated, service_role;
@@ -32,6 +32,8 @@ insert into public.jobs (client_id, title, status, assigned_worker_id) values (:
   returning id as j_run \gset
 insert into public.jobs (client_id, title, status, assigned_worker_id) values (:'olive', 'PD assigned', 'assigned', :'wade')
   returning id as j_asg \gset
+-- Dee hired Wade once, long ago: after she deletes her account, only Wade still reads her record (section 4).
+insert into public.jobs (client_id, title, status, assigned_worker_id, completed_at) values (:'dee', 'PD dee hired wade', 'completed', :'wade', now() - interval '9 days');
 insert into fx values ('olive', :'olive'), ('wade', :'wade'), ('bea', :'bea'), ('stu', :'stu'), ('dee', :'dee'),
   ('j_run', :'j_run'), ('j_asg', :'j_asg');
 -- Bea's losing bid keeps the job row readable to her (jobs_select_offer_party).
@@ -185,6 +187,11 @@ insert into public.jobs (client_id, title, status, assigned_worker_id, completed
 insert into public.reviews (job_id, reviewer_id, reviewee_id, rating, comment) values (:'j_fv', :'fay', :'vic', 2, 'PD a review still in its blind period');
 select is((select row(rating_count, rating_avg) from public.profiles where id = :'vic'), row(0, 0::numeric(3,2)),
   '4a: a new review leaves the raw totals at 0, so they never tell its hidden score');
+-- A second job of Fay's with a review old enough to be revealed (7 days), so Vic has a public rating.
+insert into public.jobs (client_id, title, status, assigned_worker_id, completed_at) values (:'fay', 'PD fay hired vic again', 'completed', :'vic', now() - interval '10 days')
+  returning id as j_fv2 \gset
+insert into public.reviews (job_id, reviewer_id, reviewee_id, rating, comment, created_at)
+values (:'j_fv2', :'fay', :'vic', 5, 'PD a revealed review', now() - interval '8 days');
 select tests.authenticate_as(:'ada');
 select lives_ok($$ select public.ban_user((select v from fx where k = 'carl')) $$, '4b: the admin suspends Carl (guard)');
 select lives_ok($$ select public.ban_user((select v from fx where k = 'vic')) $$, '4c: the admin suspends Vic (guard)');
@@ -197,11 +204,31 @@ select is((select row(s.completed_jobs, s.on_time_pct) from public.profile_revie
           (select row(s.completed_jobs, s.on_time_pct) from public.profile_review_summaries(array[gen_random_uuid()]) s),
   '4f: a stranger reads a suspended worker''s completed count and on-time record as an unknown id''s');
 select tests.authenticate_as(:'fay');
-select is((select row(s.completed_jobs, s.on_time_pct) from public.profile_review_summaries(array[:'vic']::uuid[]) s), row(1, 90::numeric),
-  '4g: the customer who hired him still reads them (guard)');
+select is((select row(s.completed_jobs, s.on_time_pct) from public.profile_review_summaries(array[:'vic']::uuid[]) s), row(2, 90::numeric),
+  '4g: the customer who hired him (twice) still reads them (guard)');
 select tests.authenticate_as(:'wade');
 select is((select completed from public.client_job_stats(:'carl')), 1::bigint,
   '4h: the worker she hired still reads the customer''s statistics (guard)');
+-- Reviews and rating numbers of a suspended or deleted person: only that person's past job partners.
+select tests.authenticate_as(:'stu');
+select is((select to_jsonb(s) - 'user_id' from public.profile_review_summaries(array[:'vic']::uuid[]) s),
+          (select to_jsonb(s) - 'user_id' from public.profile_review_summaries(array[gen_random_uuid()]) s),
+  '4i: a stranger reads a suspended worker''s whole rating row in a list exactly as an unknown id''s');
+select is((select to_jsonb(s) from public.profile_review_summary(:'vic') s),
+          (select to_jsonb(s) from public.profile_review_summary(gen_random_uuid()) s),
+  '4j: and his rating header exactly as an unknown id''s');
+select is((select count(*) from public.profile_reviews(:'vic')), 0::bigint,
+  '4k: and none of the reviews about him');
+select is((select to_jsonb(s) from public.client_job_stats(:'dee') s), (select to_jsonb(s) from public.client_job_stats(gen_random_uuid()) s),
+  '4l: a stranger reads a deleted customer''s job statistics exactly as an unknown id''s');
+select tests.authenticate_as(:'fay');
+select is((select row(s.total, (select count(*) from public.profile_reviews(:'vic'))) from public.profile_review_summary(:'vic') s), row(1, 1::bigint),
+  '4m: the customer who hired him still reads his revealed review and its number (guard)');
+select is((select total from public.profile_review_summaries(array[:'vic']::uuid[])), 1,
+  '4n: in a list too (guard)');
+select tests.authenticate_as(:'wade');
+select is((select completed from public.client_job_stats(:'dee')), 1::bigint,
+  '4o: the worker she hired still reads the deleted customer''s statistics (guard)');
 select tests.clear_auth();
 
 -- ---------------------------------------------------------------------------
