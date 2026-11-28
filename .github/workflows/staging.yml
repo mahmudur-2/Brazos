@@ -1,8 +1,9 @@
 name: Staging pipeline
 
 # ONE WORKFLOW: verify → migrate → deploy, in strict order, plus two jobs that
-# prove the Production button's tools on staging first: `local` (no secret)
-# and `prove` (a report that never blocks).
+# prove the Production button's tools on staging first: `local` (no secret; it
+# runs the database tests, and `migrate` waits for it) and `prove` (a report
+# that never blocks).
 #
 # WHY ONE FILE. This replaces `.github/workflows/db-push.yml`, which it deletes
 # in the same commit. Two workflows triggered by the same push cannot be
@@ -70,8 +71,8 @@ concurrency:
   group: staging-pipeline
   cancel-in-progress: false
 
-# THE THREE PIPELINE JOBS ARE STRICTLY ORDERED AND UNCONDITIONAL (`local` and
-# `prove`, at the end, only report). No job below carries a path
+# THE THREE PIPELINE JOBS ARE STRICTLY ORDERED AND UNCONDITIONAL (`local`, at
+# the end, also gates `migrate`; `prove` only reports). No job below carries a path
 # condition, a changed-files check, or an `if` of any kind beyond the default
 # `needs` chain. Detecting "what actually changed" inside a workflow requires
 # either a third-party action — unacceptable in a workflow holding database
@@ -124,7 +125,7 @@ jobs:
   # a silent skip.
   migrate:
     name: apply migrations to staging
-    needs: verify
+    needs: [verify, local]
     runs-on: ubuntu-latest
     environment: staging
     timeout-minutes: 10
@@ -390,6 +391,13 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/verify-schema.mjs print local --json > local-fingerprint.json
+
+      # The database tests, as production.yml's local job runs them: `migrate`
+      # waits for this job, so staging gets no SQL that fails them.
+      - name: Run the database tests
+        run: |
+          set -euo pipefail
+          npm run db:test
 
       - name: Hand the fingerprint to the prove job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

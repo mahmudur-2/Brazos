@@ -300,6 +300,10 @@ test('staging proves the same tools first: a secretless local job and a prove re
   assert.deepEqual(Object.keys(S), ['verify', 'migrate', 'deploy', 'local', 'prove']);
   assert.ok(S.migrate.includes(`${CLI}db push`), 'the migrate job keeps applying');
   assert.doesNotMatch(S.local, /secrets\.|environment:/);
+  // S9: staging writes only after the database tests pass on the local build of this commit.
+  assert.match(S.migrate, /^ {4}needs: \[verify, local\]$/m);
+  const order = ['npm run db:reset', 'local-fingerprint.json', 'npm run db:test', 'upload-artifact'].map((s) => S.local.indexOf(s));
+  assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), `staging local job order: ${order}`);
   assert.match(S.prove, /^ {4}needs: \[migrate, local\]$/m);
   assert.match(S.prove, /^ {4}environment: staging$/m);
   assert.match(S.prove, /^ {4}continue-on-error: true$/m);

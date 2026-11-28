@@ -550,3 +550,25 @@ test('every realtime channel topic is unique per mount', () => {
     'teardown must cancel the pending refresh before dropping the channel',
   );
 });
+
+// S9: every function the app calls by name stays callable by a signed-in user. The database test
+// supabase/tests/510_app_rpc_rights.sql proves it on the local build before staging or production
+// writes; this test keeps its list a superset of the names the app's code calls today.
+test('every app .rpc name is in the database test of app rights', () => {
+  const sources = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(join(root, dir))) {
+      const rel = `${dir}/${name}`;
+      if (statSync(join(root, rel)).isDirectory()) walk(rel);
+      else if (/\.tsx?$/.test(name)) sources.push(read(rel));
+    }
+  };
+  for (const dir of ['lib', 'hooks', 'screens', 'components']) if (existsSync(dir)) walk(dir);
+  const called = new Set(sources.flatMap((src) => [...src.matchAll(/\.rpc\(\s*'([a-z0-9_]+)'/g)].map((m) => m[1])));
+  assert.ok(called.size >= 50, `only ${called.size} app rpc names found`);
+  assert.ok(existsSync('supabase/tests/510_app_rpc_rights.sql'), 'the database test of app rights is missing');
+  const sql = read('supabase/tests/510_app_rpc_rights.sql');
+  const listed = new Set([...sql.matchAll(/^\s*'([a-z0-9_]+)',?$/gm)].map((m) => m[1]));
+  assert.deepEqual([...called].filter((name) => !listed.has(name)).sort(), [], 'app rpc names the database test does not check');
+  assert.ok(sql.includes(`select plan(${listed.size});`), 'the plan count is the list length');
+});

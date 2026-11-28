@@ -619,8 +619,9 @@ owner.
 `supabase/functions/**` or `supabase/config.toml`, and on manual dispatch with one input,
 `allow_destructive` (default false). Three jobs in order: `verify` (`npm run verify`), `migrate`
 (environment `staging`: the ref must be `STAGING_REF`, link, list pending, the safety gate, `db push`,
-list again), `deploy` (the same ref check, every function). Two more jobs only report, and never block: `local` (no secret: a fresh local database
-and its schema fingerprint) and `prove` (environment `staging`: the hosted schema against that
+list again), `deploy` (the same ref check, every function). `migrate` also waits for `local` (no
+secret: a fresh local database, its schema fingerprint and the database tests). `prove` only reports
+and never blocks (environment `staging`: the hosted schema against that
 fingerprint), so the Production button's schema check runs on staging first. The CLI is pinned
 (`supabase@2.116.0`); no third-party action holds the credentials.
 
