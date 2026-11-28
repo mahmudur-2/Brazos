@@ -81,9 +81,13 @@
 // 409 meaning already stored, then apply_payment_event), under its own Stripe id:
 // apply_payment_event applies an id once (processed_at, under the row's lock),
 // whichever door brought it. An event the webhook already tried MAX_APPLY_ATTEMPTS
-// times is left to the operator's list, as the webhook leaves it. A run that did
-// not read its window to its end, could not read the list, or met an event in
-// another API version or one it could not read says so in its report.
+// times is left to the operator's list, as the webhook leaves it. S7: an event in
+// another API version is looked up the same way; one the database has not applied
+// is applied the same way only after its object, read again by id in the webhook's
+// version, proves it (rereadEvent, classify.mjs). A run that did not read its
+// window to its end, could not read the list, or met an event in another API
+// version whose object did not prove it, or one it could not read, says so in its
+// report.
 //
 // PASS ZERO (M2-3b, R-E) moves no money: it reads again, from
 // Stripe, the payout account of each worker in payout_accounts_due (a payout
@@ -122,7 +126,7 @@
 import { runAccountCleanups } from '../_shared/accountCleanup.ts';
 import { notConfigured, requireServiceRole, SECRET_KEY, serviceHeaders } from '../_shared/serviceAuth.ts';
 import { classifyAccount } from '../connect-status/classify.mjs';
-import { accountReading, disputeListReading, eventListReading, intentReading, refundFailedEvent, rowOrder, SCANNED_EVENT_TYPES, settlementKey, settlementVerdict, turnOrder } from './classify.mjs';
+import { accountReading, disputeListReading, eventListReading, intentReading, refundFailedEvent, rereadEvent, rereadPath, rowOrder, SCANNED_EVENT_TYPES, settlementKey, settlementVerdict, turnOrder } from './classify.mjs';
 
 const STRIPE_API = 'https://api.stripe.com';
 
@@ -994,7 +998,7 @@ async function runEventScan(run: Run): Promise<Tally> {
   const counts = tally();
   if (!(await beginPass(run, 'events', null))) return counts;
   const types = SCANNED_EVENT_TYPES.map((t: string) => `types[]=${encodeURIComponent(t)}`).join('&');
-  const inWindow: ListedEvent[] = [];
+  const inWindow: { event: ListedEvent; ours: boolean }[] = [];
   let windowStart: number | null = null;
   let after: string | null = null;
   let reachedEnd = false;
@@ -1028,8 +1032,7 @@ async function runEventScan(run: Run): Promise<Tally> {
       }
       read++;
       oldest = created;
-      if (ours) inWindow.push(event as ListedEvent);
-      else foreign++;
+      inWindow.push({ event: event as ListedEvent, ours });
     }
     after = reading.page.lastId;
     if (!reading.page.hasMore || after === null) reachedEnd = true;
@@ -1037,16 +1040,11 @@ async function runEventScan(run: Run): Promise<Tally> {
   if (!reachedEnd && !listUnread) {
     run.stalled.push(`events: the last hour of Stripe's events was not read to its end (${read} read)`);
   }
-  if (foreign > 0) {
-    counts.blocked += foreign;
-    run.stalled.push(`events: ${foreign} event${foreign === 1 ? ' is' : 's are'} in another Stripe API version than the webhook's, not applied`);
-  }
-  if (unreadable > 0) run.stalled.push(`events: ${unreadable} listed event${unreadable === 1 ? '' : 's'} could not be read, not applied`);
 
   // Which of them the database already applied, or the webhook gave up on (its bound).
   const known = new Map<string, { processed_at: string | null; attempts: number | null }>();
   for (let i = 0; i < inWindow.length; i += EVENT_PAGE_LIMIT) {
-    const ids = inWindow.slice(i, i + EVENT_PAGE_LIMIT).map((e) => encodeURIComponent(e.id)).join(',');
+    const ids = inWindow.slice(i, i + EVENT_PAGE_LIMIT).map((e) => encodeURIComponent(e.event.id)).join(',');
     const rows = await getRows<{ id: string; processed_at: string | null; attempts: number | null }>(
       run,
       `payment_events?select=id,processed_at,attempts&id=in.(${ids})`
@@ -1055,18 +1053,30 @@ async function runEventScan(run: Run): Promise<Tally> {
   }
   // Oldest first, as they happened.
   const toApply = inWindow.filter((e) => {
-    const row = known.get(e.id);
+    const row = known.get(e.event.id);
     return row === undefined || (row.processed_at === null && (row.attempts ?? 0) < MAX_APPLY_ATTEMPTS);
   }).reverse();
 
-  for (const [index, event] of toApply.entries()) {
-    if (!mayStart(run, 'events')) {
+  for (const [index, { event, ours }] of toApply.entries()) {
+    // S7: an event in another API version has one call more in its chain: its object read again.
+    if (!fits(run, CHAIN_CALLS.events + (ours ? 0 : 1))) {
       run.notStarted.events = toApply.length - index;
       break;
     }
     counts.attempted++;
+    let payload: Record<string, unknown> = event;
+    if (!ours) {
+      const reading = rereadEvent(event, await stripeRead(run, rereadPath(event), { 'Stripe-Version': STRIPE_V2_VERSION }), STRIPE_V2_VERSION);
+      if (reading.event === null) {
+        foreign++;
+        counts.blocked++;
+        console.error(`process-settlements: event ${event.id} (${String(event.api_version)}) not applied: ${reading.answer}`);
+        continue;
+      }
+      payload = reading.event.payload;
+    }
     const account = typeof event.account === 'string' && event.account !== '' ? event.account : null;
-    const answer = await storeAndApply(run, event.id, event.type, account, event, `event ${event.id}`);
+    const answer = await storeAndApply(run, event.id, event.type, account, payload, `event ${event.id}`);
     if (answer === null) {
       counts.deferred++;
       counts.defects++;
@@ -1078,11 +1088,16 @@ async function runEventScan(run: Run): Promise<Tally> {
       counts.deferred++;
     }
   }
+  if (foreign > 0) {
+    run.stalled.push(`events: ${foreign} event${foreign === 1 ? ' is' : 's are'} in another Stripe API version than the webhook's, not applied`);
+  }
+  if (unreadable > 0) run.stalled.push(`events: ${unreadable} listed event${unreadable === 1 ? '' : 's'} could not be read, not applied`);
 
   noteStall(run, 'events', toApply.length);
 
-  // A9-02: the scan reports how far back it read (record_event_scan) only when every listed event of
-  // its version is stored (applied, or failed and listed as event_failed); else it reports nothing and
+  // A9-02: the scan reports how far back it read (record_event_scan) only when every listed event is
+  // stored (applied, or failed and listed as event_failed); S7: in another API version too, once its
+  // object proved it; else it reports nothing and
   // its time stays uncovered: a later scan covers it, or the database lists the gap. p_read_from: the
   // window's start when it met it, null when the list ended first (every listed event read), else the
   // oldest event read (the page limit or the run stopped it).

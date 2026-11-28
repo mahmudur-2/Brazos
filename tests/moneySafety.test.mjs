@@ -197,7 +197,7 @@ test('10 · every verdict has the same shape', () => {
 // ---------------------------------------------------------------------------
 test('11 · each pass begins before it posts and writes back after, with the attempt it read; no money decision, no RPC argument, no Stripe request and no idempotency key reads the drain\'s clock: its one clock read chooses the order of rows', () => {
   const src = readFileSync(new URL('../supabase/functions/process-settlements/index.ts', import.meta.url), 'utf8');
-  assert.match(src, /^import \{ accountReading, disputeListReading, eventListReading, intentReading, refundFailedEvent, rowOrder, SCANNED_EVENT_TYPES, settlementKey, settlementVerdict, turnOrder \} from '\.\/classify\.mjs';$/m);
+  assert.match(src, /^import \{ accountReading, disputeListReading, eventListReading, intentReading, refundFailedEvent, rereadEvent, rereadPath, rowOrder, SCANNED_EVENT_TYPES, settlementKey, settlementVerdict, turnOrder \} from '\.\/classify\.mjs';$/m);
   const one = src.indexOf('// Pass one:');
   const two = src.indexOf('// Pass two:');
   const serve = src.indexOf('Deno.serve(');

@@ -412,8 +412,8 @@ export const SCANNED_EVENT_TYPES = Object.freeze([
  * item to read them from: A12-02) is no page, and proves nothing. On a page, an item is an event only when
  * it is an event object with an evt_ id, a whole-second created time, one of SCANNED_EVENT_TYPES and
  * a data object; other items are counted unreadable, never applied. An event rendered in another
- * Stripe API version than `version` (the webhook's) is listed with ours false: the webhook's own
- * copy of it is the one in the webhook's shape.
+ * Stripe API version than `version` (the webhook's) is listed with ours false: its payload is not in
+ * the webhook's shape, so the drain reads its object again (S7, rereadEvent).
  * @param {{status?: number, body?: unknown, threw?: unknown} | null | undefined} outcome
  * @param {string} version  the Stripe API version the webhook is made with
  * @returns {{ page: null, answer: string } | { page: { events: Array<{event: Record<string, unknown>, ours: boolean}>, unreadable: number, hasMore: boolean, lastId: string | null }, answer: string }}
@@ -446,6 +446,60 @@ export function eventListReading(outcome, version) {
     events.push({ event: item, ours: typeof version === 'string' && version !== '' && item.api_version === version });
   }
   return { page: { events, unreadable, hasMore: body.has_more, lastId }, answer: `list ${http}` };
+}
+
+/** S7: per event type (its name without the last part), the object's path and its object name. */
+const REREAD_OBJECTS = Object.freeze({
+  payment_intent: ['payment_intents', 'payment_intent'],
+  charge: ['charges', 'charge'],
+  refund: ['refunds', 'refund'],
+  'charge.dispute': ['disputes', 'dispute'],
+  transfer: ['transfers', 'transfer'],
+});
+
+const rereadObject = (type) => REREAD_OBJECTS[type.slice(0, type.lastIndexOf('.'))];
+
+/**
+ * S7: the read again of a listed event's object by its id (GET, the platform's scope), for an event
+ * Stripe listed in another API version than the webhook's. The event's payload cannot be read in the
+ * webhook's version; its object can.
+ * @param {{ type: string, data: { object: { id?: unknown } } }} event  an event of SCANNED_EVENT_TYPES
+ * @returns {string}
+ */
+export function rereadPath(event) {
+  return `/v1/${rereadObject(event.type)[0]}/${encodeURIComponent(String(event.data.object.id))}`;
+}
+
+/**
+ * S7: what the read again of a listed event's object proves (rereadPath, in `version`). Only a 2xx of
+ * the event's own object, with the id of the event's object, proves anything; a payment only in the
+ * event's own state (intentReading, which keeps the client secret out), a refund.failed's refund only
+ * as failed. The proven event is the listed event under its own id, its object the one read again, in
+ * `version`: stored and applied through the webhook's two doors, so a later webhook copy of it is
+ * already stored and the database applies the id once. Everything else is no event: nothing applied.
+ * @param {{ id: string, type: string, data: { object: { id?: unknown } } }} event
+ * @param {{ status?: unknown, body?: unknown, threw?: unknown } | null | undefined} outcome
+ * @param {string} version  the Stripe API version the webhook is made with
+ * @returns {{ event: { id: string, type: string, payload: object } | null, answer: string }}
+ */
+export function rereadEvent(event, outcome, version) {
+  const { status, body, threw } = isObject(outcome) ? outcome : {};
+  const none = (answer) => ({ event: null, answer: `reread ${answer}`.slice(0, 200) });
+  if (threw !== undefined && threw !== null) return none(`threw: ${describe(threw, 150)}`);
+  const http = Number.isInteger(status) ? status : 0;
+  if (!(http >= 200 && http < 300)) return none(http > 0 ? String(http) : 'no status');
+  const id = event.data.object.id;
+  const name = rereadObject(event.type)[1];
+  if (!isObject(body) || body.object !== name || typeof id !== 'string' || body.id !== id) return none(`${http}: not this ${name}`);
+  let object = body;
+  if (name === 'payment_intent') {
+    const reading = intentReading(id, outcome, 'reread');
+    if (reading.event === null || reading.event.type !== event.type) return { event: null, answer: reading.answer };
+    object = reading.event.payload.data.object;
+  } else if (event.type === 'refund.failed' && body.status !== 'failed') {
+    return none(`${http} ${String(body.status)}`);
+  }
+  return { event: { id: event.id, type: event.type, payload: { ...event, api_version: version, data: { object } } }, answer: `reread ${http} ${event.type}` };
 }
 
 /**

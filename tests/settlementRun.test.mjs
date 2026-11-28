@@ -269,7 +269,8 @@ test('A5-04 (i), A9-05 · a row starts only while its accepted chain fits before
   assert.match(source, /return performance\.now\(\) \+ calls \* REQUEST_TIMEOUT_MS < run\.requestsEndBy;/);
   assert.match(source, /function mayStart\(run: Run, name: PassName\): boolean \{\n  return fits\(run, CHAIN_CALLS\[name\]\);\n\}/);
   assert.deepEqual([...source.matchAll(/if \(!mayStart\(run, '(\w+)'\)\) \{/g)].map((m) => m[1]),
-    ['payouts', 'transfers', 'transfers', 'refunds', 'intents', 'events'], 'the check stands before the rows of each of the five passes (the scan\'s events), each with its own chain; S2b: the transfers\' again before the begin, after the dispute read');
+    ['payouts', 'transfers', 'transfers', 'refunds', 'intents'], 'the check stands before the rows of each of the five passes, each with its own chain; S2b: the transfers\' again before the begin, after the dispute read');
+  assert.match(source, /if \(!fits\(run, CHAIN_CALLS\.events \+ \(ours \? 0 : 1\)\)\) \{/, 'S7: the scan\'s events, its chain plus the read again of an event in another API version');
   assert.equal((source.match(/if \(!\(await beginPass\(run, /g) ?? []).length, 5, 'each pass begins through beginPass');
 });
 
@@ -952,6 +953,131 @@ test('A9-02 · a scan that left a listed event unstored reports nothing, so its 
   }
 });
 
+// S7: an event listed in another API version is looked up like every other; one the database lacks is
+// read again by its object, in the webhook's version, and applied under its own id only when proven.
+const OLD_VERSION = '2026-07-29.dahlia';
+const rereads = (calls) => calls.filter((c) => c.url.startsWith(`${STRIPE}/v1/`) && !c.url.startsWith(`${STRIPE}/v1/events?`)
+  && !c.url.startsWith(`${STRIPE}/v1/disputes?`));
+
+test('S7 T1 · an event in another API version that the database already applied is covered: no read again, no failure, the scan records its reach', async () => {
+  const probe = evt(1, T, 'payment_intent.canceled', { api_version: OLD_VERSION, data: { object: { id: 'pi_1', object: 'payment_intent', status: 'canceled' } } });
+  const r = await drain(either(eventList({ '': listPage([probe]) }), storedRows([{ id: 'evt_s1', processed_at: '2026-11-27T10:00:00+00:00', attempts: 0 }])));
+  assert.deepEqual(reports(r.calls).map((b) => b.p_error), [null]);
+  assert.equal(r.json.events.blocked, 0);
+  assert.deepEqual(applies(r.calls), []);
+  assert.deepEqual(rereads(r.calls), []);
+  assert.deepEqual(scanReports(r.calls), [{ p_window_from: T - 3_600, p_read_from: null }]);
+});
+
+test('S7 T2 · an event in another API version that the database lacks is read again by its object and applied under its own id, oldest first among the others', async () => {
+  const charge = { id: 'ch_2', object: 'charge', payment_intent: 'pi_2', amount_refunded: 500 };
+  const r = await drain(either(
+    eventList({ '': listPage([evt(1, T), evt(2, T - 1, 'charge.refunded', { api_version: OLD_VERSION }), evt(3, T - 2)]) }),
+    (call) => (call.url === `${STRIPE}/v1/charges/ch_2` ? Response.json(charge) : undefined)));
+  const lookup = r.calls.filter((c) => c.method === 'GET' && c.url.startsWith(`${DB}/payment_events?`));
+  assert.deepEqual(lookup.map((c) => c.url), [`${DB}/payment_events?select=id,processed_at,attempts&id=in.(evt_s1,evt_s2,evt_s3)`]);
+  const reread = rereads(r.calls);
+  assert.deepEqual(reread.map((c) => [c.method, c.url, c.headers['Stripe-Version']]), [['GET', `${STRIPE}/v1/charges/ch_2`, VERSION]]);
+  assert.ok(reread[0].signal, 'the read carries the timeout signal');
+  assert.deepEqual(applies(r.calls), ['evt_s3', 'evt_s2', 'evt_s1']);
+  const stored = inserts(r.calls).find((b) => b.id === 'evt_s2');
+  assert.equal(stored.type, 'charge.refunded');
+  assert.deepEqual(stored.payload.data, { object: charge });
+  assert.equal(stored.payload.api_version, VERSION);
+  assert.deepEqual(r.json.events, { attempted: 3, succeeded: 3, deferred: 0, failed: 0, defects: 0, blocked: 0 });
+  assert.deepEqual(reports(r.calls).map((b) => b.p_error), [null]);
+  assert.equal(scanReports(r.calls).length, 1);
+});
+
+test('S7 T3 · a read again that proves nothing applies nothing, holds the scan\'s reach, and blocks none of the events after it', async () => {
+  const old = (type, object) => evt(2, T - 1, type, { api_version: OLD_VERSION, data: { object } });
+  const charge = old('charge.refunded', { id: 'ch_2', object: 'charge' });
+  for (const [label, event, answer] of [
+    ['a 404', charge, () => Response.json({ error: { code: 'resource_missing' } }, { status: 404 })],
+    ['a 500', charge, () => Response.json({ error: { type: 'api_error' } }, { status: 500 })],
+    ['a throw', charge, () => { throw new Error('network down'); }],
+    ['another id', charge, () => Response.json({ id: 'ch_other', object: 'charge' })],
+    ['another object', charge, () => Response.json({ id: 'ch_2', object: 'refund' })],
+    ['a payment read back in another state', old('payment_intent.succeeded', { id: 'pi_2', object: 'payment_intent' }), undefined],
+    ['a failed refund read back as succeeded', old('refund.failed', { id: 're_2', object: 'refund' }),
+      () => Response.json({ id: 're_2', object: 'refund', status: 'succeeded' })],
+  ]) {
+    const r = await drain(either(
+      eventList({ '': listPage([evt(1, T), event, evt(3, T - 2)]) }),
+      (call) => (answer !== undefined && rereads([call]).length === 1 ? answer() : undefined)));
+    assert.equal(rereads(r.calls).length, 1, label);
+    assert.deepEqual(applies(r.calls), ['evt_s3', 'evt_s1'], label);
+    assert.deepEqual(inserts(r.calls).map((b) => b.id), ['evt_s3', 'evt_s1'], label);
+    assert.equal(r.json.events.blocked, 1, label);
+    assert.deepEqual(reports(r.calls).map((b) => b.p_error), ['events: 1 event is in another Stripe API version than the webhook\'s, not applied'], label);
+    assert.deepEqual(scanReports(r.calls), [], label);
+  }
+});
+
+test('S7 T4 · an event in another API version that the webhook gave up on is left to the operator\'s list: no read again, no failure', async () => {
+  const r = await drain(either(
+    eventList({ '': listPage([evt(1, T), evt(2, T - 1, 'charge.refunded', { api_version: OLD_VERSION })]) }),
+    storedRows([{ id: 'evt_s2', processed_at: null, attempts: 5 }])));
+  assert.deepEqual(rereads(r.calls), []);
+  assert.deepEqual(applies(r.calls), ['evt_s1']);
+  assert.equal(r.json.events.blocked, 0);
+  assert.deepEqual(reports(r.calls).map((b) => b.p_error), [null]);
+  assert.equal(scanReports(r.calls).length, 1);
+});
+
+test('S7 T5 · an event in another API version starts only when its read again, store and apply fit', async () => {
+  await withClock(async (state) => {
+    const r = await drain(either(
+      (call) => { if (call.url.startsWith(`${STRIPE}/v1/events?`)) state.clock = 25_000; return undefined; },
+      eventList({ '': listPage([evt(1, T, 'charge.refunded', { api_version: OLD_VERSION }), evt(2, T - 1)]) })));
+    assert.deepEqual(applies(r.calls), ['evt_s2'], 'at 25 s two calls fit, three do not');
+    assert.deepEqual(rereads(r.calls), []);
+    assert.equal(r.json.budget.not_started.events, 1);
+    assert.deepEqual(scanReports(r.calls), [], 'a scan that left an event unstarted reports nothing');
+  });
+});
+
+test('S7 T6 · rereadPath and rereadEvent: the object by its id, and only a proven answer is an event', () => {
+  const { rereadPath, rereadEvent } = classify;
+  const of = (type, object) => ({ id: 'evt_x', object: 'event', api_version: OLD_VERSION, created: T, type, data: { object } });
+  const paths = [
+    ['payment_intent.succeeded', '/v1/payment_intents/pi_1'], ['payment_intent.canceled', '/v1/payment_intents/pi_1'],
+    ['charge.refunded', '/v1/charges/pi_1'], ['refund.failed', '/v1/refunds/pi_1'],
+    ['charge.dispute.created', '/v1/disputes/pi_1'], ['charge.dispute.closed', '/v1/disputes/pi_1'],
+    ['transfer.created', '/v1/transfers/pi_1'], ['transfer.reversed', '/v1/transfers/pi_1'],
+  ];
+  assert.deepEqual(paths.map(([type]) => type), [...classify.SCANNED_EVENT_TYPES], 'every scanned type has its object');
+  for (const [type, path] of paths) assert.equal(rereadPath(of(type, { id: 'pi_1' })), path, type);
+
+  const dispute = { id: 'dp_1', object: 'dispute', status: 'lost', amount: 500, charge: 'ch_1' };
+  const closed = of('charge.dispute.closed', { id: 'dp_1', object: 'dispute' });
+  assert.deepEqual(rereadEvent(closed, { status: 200, body: dispute }, VERSION), {
+    event: { id: 'evt_x', type: 'charge.dispute.closed', payload: { ...closed, api_version: VERSION, data: { object: dispute } } },
+    answer: 'reread 200 charge.dispute.closed',
+  });
+  const intent = { id: 'pi_1', object: 'payment_intent', status: 'succeeded', amount: 500, amount_received: 500, currency: 'usd', latest_charge: 'ch_1', client_secret: 'pi_1_secret_test' };
+  const paid = rereadEvent(of('payment_intent.succeeded', { id: 'pi_1', object: 'payment_intent' }), { status: 200, body: intent }, VERSION);
+  assert.equal(paid.event.id, 'evt_x', 'the event\'s own id');
+  assert.deepEqual(paid.event.payload.data.object,
+    { id: 'pi_1', object: 'payment_intent', status: 'succeeded', amount: 500, amount_received: 500, currency: 'usd', latest_charge: 'ch_1' });
+  assert.doesNotMatch(JSON.stringify(paid), /secret/, 'never the client secret');
+  const failed = of('refund.failed', { id: 're_1', object: 'refund' });
+  assert.equal(rereadEvent(failed, { status: 200, body: { id: 're_1', object: 'refund', status: 'failed' } }, VERSION).event.id, 'evt_x');
+
+  const charge = of('charge.refunded', { id: 'ch_1', object: 'charge' });
+  for (const [label, event, outcome, answer] of [
+    ['a 404', charge, { status: 404, body: { error: { code: 'resource_missing' } } }, 'reread 404'],
+    ['a throw', charge, { threw: new Error('x') }, 'reread threw: x'],
+    ['no answer', charge, null, 'reread no status'],
+    ['another id', charge, { status: 200, body: { id: 'ch_2', object: 'charge' } }, 'reread 200: not this charge'],
+    ['another object', charge, { status: 200, body: { id: 'ch_1', object: 'refund' } }, 'reread 200: not this charge'],
+    ['a payment in another state', of('payment_intent.canceled', { id: 'pi_1' }), { status: 200, body: intent }, 'reread 200 succeeded'],
+    ['a failed refund read back as pending', failed, { status: 200, body: { id: 're_1', object: 'refund', status: 'pending' } }, 'reread 200 pending'],
+  ]) {
+    assert.deepEqual(rereadEvent(event, outcome, VERSION), { event: null, answer }, label);
+  }
+});
+
 test('A5 point 10 · eventListReading: only a whole 2xx list is a page', () => {
   const { eventListReading } = classify;
   const e = evt(1, T);
@@ -1009,7 +1135,7 @@ test('A9-05 · the one table: each start second is derived from it', () => {
   assert.deepEqual(Object.fromEntries(Object.keys(chainTable()).map((p) => [p, lastStart(p) / 1000])),
     { payouts: 30, transfers: 20, refunds: 20, intents: 10, events: 30 }, 'the start second of each pass, as reported');
   const code = source.split('\n').filter((l) => !/^\s*(\/\/|\/\*\*|\*)/.test(l)).join('\n');
-  assert.equal((code.match(/CHAIN_CALLS/g) ?? []).length, 3, 'defined once, read by mayStart and by the intent re-read');
+  assert.equal((code.match(/CHAIN_CALLS/g) ?? []).length, 4, 'defined once, read by mayStart, by the intent re-read and (S7) by the event scan\'s read again');
   assert.doesNotMatch(source, /TRY_MS|startsBefore/, 'the one line for every pass is gone');
 });
 
