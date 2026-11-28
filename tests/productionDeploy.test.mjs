@@ -548,6 +548,16 @@ test('plan on an empty database stops on a flagged file; with allow_destructive 
   rmSync(dir, { recursive: true, force: true });
 });
 
+test('plan stops when the migration list leaves out a local file, so the scan never misses one', async () => {
+  const dir = migrationsFixture();
+  const list = listFile(dir, [['20260101000000', '20260101000000']]);
+  const r = await cmd(world(), ['plan', list], { ALLOW_DESTRUCTIVE: 'true' }, dir);
+  assert.equal(r.code, 1, r.log.join('\n'));
+  assert.equal(r.outputs().reason, 'The migration list could not be read; the lines above say why. Nothing was applied.');
+  assert.ok(r.log.some((l) => /FATAL: supabase\/migrations\/20260102000000_drop\.sql is not in the migration table/.test(l)), r.log.join('\n'));
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test('plan stops on a flagged file once anything is applied, unless allow_destructive is checked', async () => {
   const dir = migrationsFixture();
   const list = listFile(dir, ONE_APPLIED);

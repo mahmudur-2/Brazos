@@ -90,7 +90,8 @@ fi
 #            ever written there, so the caller can read it directly.
 #   stderr — every diagnostic, including the resolved list as a human reads it.
 #   exit 0 — the pending set was resolved; it may legitimately be empty.
-#   exit 1 — FATAL: an unreadable table, or a version with no matching file.
+#   exit 1 — FATAL: an unreadable table, a version with no matching file, or a
+#            local file the table does not list once as applied or pending.
 #   exit 2 — called wrongly (missing or unreadable input).
 #
 #   staging-scan.sh --applied-count <migration-list output file | ->
@@ -146,6 +147,32 @@ load_table() {
     echo "${local_count} migration file(s) exist locally. The pinned CLI's output" >&2
     echo "format is not what this parse expects, and guessing what is pending is" >&2
     echo "exactly the mistake this gate exists to prevent. Raw output follows:" >&2
+    printf '%s\n' "$TABLE_RAW" >&2
+    exit 1
+  fi
+
+  # Every local file is in the table exactly once, as applied (its REMOTE cell
+  # holds the same version) or pending (its REMOTE cell is empty). A file the
+  # table skips is a file this scan never reads, yet `db push` would apply it.
+  # The table rows come first (marked R), then one line per local file (marked
+  # F: version and path), so every count is complete before a file is checked.
+  local files="" file name missing
+  for file in "$MIGRATIONS_DIR"/*.sql; do
+    [ -f "$file" ] || continue
+    name="${file##*/}"
+    files+="F|${name%%_*}|${file}"$'\n'
+  done
+  missing="$( { printf '%s\n' "$TABLE_ROWS" | sed 's/^/R|/'; printf '%s' "$files"; } | awk -F'|' '
+    $1 == "R" && NF >= 3 {
+      l = $2; r = $3
+      gsub(/[[:space:]]/, "", l)
+      gsub(/[[:space:]]/, "", r)
+      if (l ~ /^[0-9]+$/ && length(l) == 14 && (r == l || r == "")) n[l]++
+    }
+    $1 == "F" && n[$2] != 1 { print $3; exit }')"
+  if [ -n "$missing" ]; then
+    echo "FATAL: ${missing} is not in the migration table exactly once as applied or pending." >&2
+    echo "This scan cannot vouch for what would be applied, and will not guess. Raw output follows:" >&2
     printf '%s\n' "$TABLE_RAW" >&2
     exit 1
   fi

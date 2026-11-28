@@ -625,7 +625,8 @@ fingerprint), so the Production button's schema check runs on staging first. The
 (`supabase@2.116.0`); no third-party action holds the credentials.
 
 The safety gate is `scripts/staging-scan.sh` over the files staging reports pending (from the
-database, never the git diff). It gives each file to `scripts/migration-scan.mjs`, a risk detector
+database, never the git diff); a local file the table does not list once, as applied or pending, is
+a FATAL, so `db push` cannot apply a file the gate never read. It gives each file to `scripts/migration-scan.mjs`, a risk detector
 that reads the file as SQL statements: a keyword inside a string, a comment or a `$tag$` body never
 counts, and a statement split over lines counts as one. Definitions and additions pass (the list
 is in that file's header). Everything else is flagged with its line and a reason: a removal or a
