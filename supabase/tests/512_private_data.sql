@@ -9,7 +9,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(42);
+select plan(46);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated, service_role;
@@ -32,10 +32,12 @@ insert into public.jobs (client_id, title, status, assigned_worker_id) values (:
   returning id as j_run \gset
 insert into public.jobs (client_id, title, status, assigned_worker_id) values (:'olive', 'PD assigned', 'assigned', :'wade')
   returning id as j_asg \gset
+insert into public.jobs (client_id, title, status, assigned_worker_id, completed_at) values (:'olive', 'PD finished', 'completed', :'wade', now())
+  returning id as j_fin \gset
 -- Dee hired Wade once, long ago: after she deletes her account, only Wade still reads her record (section 4).
 insert into public.jobs (client_id, title, status, assigned_worker_id, completed_at) values (:'dee', 'PD dee hired wade', 'completed', :'wade', now() - interval '9 days');
 insert into fx values ('olive', :'olive'), ('wade', :'wade'), ('bea', :'bea'), ('stu', :'stu'), ('dee', :'dee'),
-  ('j_run', :'j_run'), ('j_asg', :'j_asg');
+  ('j_run', :'j_run'), ('j_asg', :'j_asg'), ('j_fin', :'j_fin');
 -- Bea's losing bid keeps the job row readable to her (jobs_select_offer_party).
 insert into public.job_offers (id, job_id, offer_type, root_offer_id, customer_id, worker_id, author_id, amount_cents)
 select o.id, :'j_run', 'marketplace_bid', o.id, :'olive', :'bea', :'bea', 5000 from (select gen_random_uuid() as id) o;
@@ -78,6 +80,23 @@ select set_config('storage.allow_delete_query', 'true', true);
 with d as (delete from storage.objects where bucket_id = 'job-proof' and name = (select v from fx where k = 'j_run') || '/pd-proof.jpg' returning 1)
 select is((select count(*) from d), 1::bigint,
   '1i: the hired worker removes his proof while the job is in progress (a photo taken back before "Mark Complete")');
+-- Who else may add or remove proof: nobody but the hired worker, and he only while the job runs.
+select tests.authenticate_as(:'olive');
+select throws_ok($$ insert into storage.objects (bucket_id, name) values ('job-proof', (select v from fx where k = 'j_run') || '/pd-by-customer.jpg') $$,
+  '42501', 'new row violates row-level security policy for table "objects"',
+  '1j: the customer cannot add proof to her own job');
+select tests.authenticate_as(:'stu');
+select throws_ok($$ insert into storage.objects (bucket_id, name) values ('job-proof', (select v from fx where k = 'j_run') || '/pd-by-stranger.jpg') $$,
+  '42501', 'new row violates row-level security policy for table "objects"',
+  '1k: a stranger cannot add proof');
+select tests.clear_auth();
+insert into storage.objects (bucket_id, name) values ('job-proof', :'j_fin' || '/pd-final.jpg'), ('job-proof', :'j_run' || '/pd-kept.jpg');
+select tests.authenticate_as(:'olive');
+with d as (delete from storage.objects where bucket_id = 'job-proof' and name = (select v from fx where k = 'j_run') || '/pd-kept.jpg' returning 1)
+select is((select count(*) from d), 0::bigint, '1l: the customer cannot remove the worker''s proof');
+select tests.authenticate_as(:'wade');
+with d as (delete from storage.objects where bucket_id = 'job-proof' and name = (select v from fx where k = 'j_fin') || '/pd-final.jpg' returning 1)
+select is((select count(*) from d), 0::bigint, '1m: the worker cannot remove proof once the job is completed');
 select set_config('storage.allow_delete_query', 'false', true);
 select tests.clear_auth();
 
@@ -118,10 +137,12 @@ select is(
   row(true, true, null::text),
   '2f: her files removed and recorded: the row is finished'
 );
+-- Her row is due again (as the runner): only its finished files step keeps it from being claimed.
+update public.account_cleanups set next_attempt_at = now() - interval '1 minute' where id = :'dee_row';
 select is(
   (select count(*) from public.claim_account_cleanups(10) c where c.id = :'dee_row'),
   0::bigint,
-  '2g: a finished row with its files removed is never claimed again'
+  '2g: a finished row with its files removed is never claimed again, even when it is due'
 );
 select is(
   (select string_agg(r, ',' order by r) from unnest(array['public', 'anon', 'authenticated', 'service_role']) r
@@ -192,6 +213,9 @@ insert into public.jobs (client_id, title, status, assigned_worker_id, completed
   returning id as j_fv2 \gset
 insert into public.reviews (job_id, reviewer_id, reviewee_id, rating, comment, created_at)
 values (:'j_fv2', :'fay', :'vic', 5, 'PD a revealed review', now() - interval '8 days');
+-- Wade's revealed review of Carl ("would work for him again"), so 4d reaches those counts too.
+insert into public.reviews (job_id, reviewer_id, reviewee_id, rating, comment, would_again, created_at)
+values (:'j_cw', :'wade', :'carl', 4, 'PD a revealed review of Carl', true, now() - interval '8 days');
 select tests.authenticate_as(:'ada');
 select lives_ok($$ select public.ban_user((select v from fx where k = 'carl')) $$, '4b: the admin suspends Carl (guard)');
 select lives_ok($$ select public.ban_user((select v from fx where k = 'vic')) $$, '4c: the admin suspends Vic (guard)');
