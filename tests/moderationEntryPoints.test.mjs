@@ -65,11 +65,8 @@ test('B3 · every surface that shows another person\'s content offers Report (an
     assert.ok(code.includes(kind), `${path} reports a ${kind}`);
   }
 
-  // Photos: from the viewer, which closes before the dialog opens. (Lean D5
-  // deleted the portfolio, PastWork's portfolio_item report with it.)
-  const viewer = stripComments(read('components/PhotoViewer.tsx'));
-  assert.match(viewer, /onPress=\{\(\) => \{\s*onClose\(\);\s*onReport\(\);\s*\}\}/);
-  assert.match(viewer, /accessibilityLabel="Report photo"/);
+  // (Lean D5 deleted the portfolio, PastWork's portfolio_item report with it, and with it the last
+  // host of PhotoViewer's Report button; A5 removed the button.)
 });
 
 test('A6 · wherever a person can be reported they can be blocked, through the one Block the chat and the inbox run', () => {
