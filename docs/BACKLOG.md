@@ -222,3 +222,7 @@ Not authorised for any run until the owner says so.
 - One new TestFlight build before the public date: the privacy manifest (`ios.privacyManifests` in
   `app.config.ts`) and the build-time check of the Supabase key's kind reach phones only with a
   build, not with an over-the-air update.
+- rows a partly lost card dispute marked refunded before 20261128030000 (refunded total + lost
+  disputes < charge) keep status refunded: with nothing asked they have no owner line and block no
+  deletion; with a refund failure settled another way the rest is not owed; with a refund sent, the
+  old line says refund the rest by hand. A developer corrects each by hand.
