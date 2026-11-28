@@ -36,6 +36,10 @@
 --    committed meanwhile (a stable one would read with the snapshot taken before the wait). A deleted
 --    account is answered 'account_inactive' even when it was suspended before it was deleted.
 -- 2. current_user_is_banned(), restated from 20260901000000_baseline.sql: false for a deleted account.
+-- 3. accept_offer(uuid), restated from 20261116400500_active_account_rule.sql: under the job and offer
+--    locks, before the accepted-offer shortcut, an accepted offer on a cancelled job is refused with
+--    'This job was cancelled, so this offer can no longer be accepted.' (a worker who retries from a
+--    stale screen is no longer told he is hired). A hire that stands still answers with its job.
 --
 -- Additive under scripts/staging-scan.sh: no DROP, no top-level UPDATE or DELETE, no DO block.
 
@@ -119,5 +123,144 @@ grant execute on function public.current_user_is_banned() to authenticated;
 
 comment on function public.current_user_is_banned() is
   'True when the signed-in account is suspended and not deleted (S3, account_state_lock: a deleted account is no longer active, even when it was suspended first, so it reads false, as the guard answers it account_inactive). Exempt from the guard: a suspended caller may ask.';
+
+-- 3. accept_offer(): accepting again after the job was cancelled says so.
+CREATE OR REPLACE FUNCTION public.accept_offer(p_offer_id uuid)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_actor uuid := auth.uid();
+  v_offer public.job_offers;
+  v_job public.jobs;
+  v_customer uuid;
+  v_worker uuid;
+begin
+  perform public.require_active_caller();
+  if v_actor is null or not public.is_active_user() then
+    raise exception 'Active authentication required';
+  end if;
+
+  -- LOCK ORDER: the two accounts (A8-02), then jobs, THEN job_offers — phase46's rule, unchanged.
+  select job_id, customer_id, worker_id into v_job.id, v_customer, v_worker
+  from public.job_offers where id = p_offer_id;
+  if v_job.id is null then
+    raise exception 'Offer not found';
+  end if;
+
+  -- A8-02: a ban or a deletion of either party takes the same lock exclusive, so it waits for this
+  -- accept or this accept waits for it. The caller is checked again after the wait, with the guard's
+  -- own refusal; the other party's activity is checked after the row locks, as before.
+  perform public.lock_account(least(v_customer, v_worker), true);
+  perform public.lock_account(greatest(v_customer, v_worker), true);
+  perform public.require_active_caller();
+
+  select * into v_job from public.jobs where id = v_job.id for update;
+  if not found then
+    raise exception 'Job not found';
+  end if;
+
+  select * into v_offer from public.job_offers where id = p_offer_id for update;
+  if not found or v_actor not in (v_offer.customer_id, v_offer.worker_id) then
+    raise exception 'Offer not found';
+  end if;
+
+  -- S3: accepting again after the job was cancelled is refused with a sentence; a hire that stands
+  -- still answers with its job. Read under the job and offer locks above.
+  if v_offer.status = 'accepted' and v_job.status = 'cancelled' then
+    raise exception 'This job was cancelled, so this offer can no longer be accepted.';
+  end if;
+  if v_offer.status = 'accepted' then
+    return v_offer.job_id;
+  end if;
+  -- >>> post_window: a NEW acceptance is refused once the booked window has ended (an undated
+  -- job has no cutoff), so a fresh hire always has the 24 hours before the no-show close. A7-09:
+  -- read with the clock NOW, after the locks above were granted, not the transaction's start.
+  if public.job_window_over(v_job.scheduled_date, v_job.arrival_end_hour, clock_timestamp()) then
+    -- A7-03: the sentence says what the one who tapped can do next.
+    if v_actor = v_offer.worker_id then
+      raise exception 'This job''s booked time has passed, so it can no longer be accepted. Ask the customer to post it again with a new time.';
+    end if;
+    raise exception 'This job''s booked time has passed, so it can no longer be accepted. Post it again with a new time.';
+  end if;
+  -- <<< post_window
+  -- Phase 50: a lapsed offer cannot win, however fast the tap after the
+  -- deadline. Flipped first so the row records expired, not a failed accept.
+  if public.expire_offer_if_stale(v_offer) then
+    raise exception 'This offer has expired and can no longer be accepted';
+  end if;
+  if v_offer.status <> 'pending' then
+    raise exception 'This offer is no longer open';
+  end if;
+  if v_offer.awaiting_id is distinct from v_actor then
+    raise exception 'It is not your turn to respond to this offer';
+  end if;
+  if not public.job_request_parties_ok(v_offer.customer_id, v_offer.worker_id) then
+    raise exception 'This offer cannot be accepted';
+  end if;
+  if not public.is_profile_active(v_offer.worker_id) then
+    raise exception 'Worker is not available';
+  end if;
+  -- B11: the worker of the offer must be able to be paid, whoever accepts.
+  if not public.worker_payouts_ready(v_offer.worker_id) then
+    if v_actor = v_offer.worker_id then
+      raise exception 'Finish payout set-up before you accept. Open Profile, then Earnings & payouts.';
+    end if;
+    raise exception 'This worker cannot be paid yet, so they cannot be hired. Choose another worker, or try again later.';
+  end if;
+  if v_offer.job_id <> v_job.id then
+    raise exception 'Offer no longer belongs to this job';
+  end if;
+  if v_job.accepted_offer_id is not null or v_job.assigned_worker_id is not null then
+    raise exception 'This job has already been assigned';
+  end if;
+  if v_offer.offer_type = 'marketplace_bid' and v_job.status <> 'open' then
+    raise exception 'This job no longer accepts offers';
+  end if;
+  if v_offer.offer_type = 'direct_offer' and v_job.status <> 'draft' then
+    raise exception 'This job no longer accepts offers';
+  end if;
+
+  update public.job_offers
+     set status = 'accepted', awaiting_id = null, updated_at = now()
+   where id = p_offer_id;
+
+  -- Phase 50: siblings that had already lapsed record expired; only genuinely
+  -- live rivals record superseded. Under the job lock, so atomic either way.
+  update public.job_offers
+     set status = 'expired', awaiting_id = null, updated_at = now()
+   where job_id = v_offer.job_id
+     and id <> p_offer_id
+     and status = 'pending'
+     and expires_at is not null
+     and expires_at <= now();
+
+  update public.job_offers
+     set status = 'superseded', awaiting_id = null, updated_at = now()
+   where job_id = v_offer.job_id
+     and id <> p_offer_id
+     and status = 'pending';
+
+  update public.jobs
+     set status = 'assigned'::public.job_status,
+         assigned_worker_id = v_offer.worker_id,
+         accepted_offer_id = v_offer.id,
+         final_amount_cents = v_offer.amount_cents
+   where id = v_offer.job_id;
+
+  perform public.offer_post_event(
+    p_offer_id, v_offer.root_offer_id, v_actor, 'accepted', v_offer.amount_cents
+  );
+
+  return v_offer.job_id;
+end;
+$function$;
+
+revoke all on function public.accept_offer(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.accept_offer(uuid) to authenticated;
+
+-- (no comment on public.accept_offer(uuid))
 
 commit;

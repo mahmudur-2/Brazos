@@ -9,21 +9,22 @@
 --   §3 the lock order of the whole catalog: an account lock before any row lock, exclusive only in the
 --      ban, the deletion and the repair pass, and one account lock only in each of them.
 --   §4 a deleted account is no longer active, also when it was suspended first.
---   §5 a guarded reader still answers in a read-only transaction (the shared lock is no write).
+--   §6 accepting again: a cancelled job says so (no "hired" answer); a hire that stands answers as before.
+--   §5 (last) a guarded reader still answers in a read-only transaction (the shared lock is no write).
 --
 -- One session proves the locks are TAKEN, in which ORDER, and that each read is made again after them
 -- (the state changed between two calls). That a call which WAITED for a ban or a deletion then reads
 -- what committed is proven with two sessions on the local stack, not in this suite.
 --
 -- THE CAST: Ada (admin); Lia, Pia, Ron, Uma (one guarded call each) and Eve (an exempt call only);
--- Bart (suspended, then deleted), Bea (suspended), Dee (deleted), Ola (active, for §5). Everything
--- rolls back.
+-- Bart (suspended, then deleted), Bea (suspended), Dee (deleted), Ola (active, for §5); Cia and Wyn
+-- (a customer and a worker, §6). Everything rolls back.
 \set tests_included 1
 \ir _helpers.sql
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(7);
+select plan(12);
 
 -- The account lock rows this backend holds for one account: the modes, in order (471's reader).
 create function pg_temp.account_locks(p_id uuid) returns text language sql as $$
@@ -57,6 +58,8 @@ select tests.create_user('s3.bart@brazos.test', 'Bart Both')   as bart \gset
 select tests.create_user('s3.bea@brazos.test',  'Bea Banned')  as bea  \gset
 select tests.create_user('s3.dee@brazos.test',  'Dee Deleted') as dee  \gset
 select tests.create_user('s3.ola@brazos.test',  'Ola Active')  as ola  \gset
+select tests.create_user('s3.cia@brazos.test',  'Cia Client')  as cia  \gset
+select tests.create_user('s3.wyn@brazos.test',  'Wyn Worker')  as wyn  \gset
 update public.profiles set is_admin = true where id = :'ada';
 
 -- ---------------------------------------------------------------------------
@@ -178,6 +181,40 @@ select is(
   (select row(p.banned, p.deleted_at is not null) from public.profiles p where p.id = :'bart'),
   row(true, true),
   '4b: ground truth: the deleted account keeps its ban flag (deletion never launders a ban)'
+);
+
+-- ---------------------------------------------------------------------------
+-- 6. Accepting again: a standing hire still answers with its job; a cancelled one says so.
+-- ---------------------------------------------------------------------------
+select tests.authenticate_as(:'cia');
+select (public.create_job(p_title := 'S3 cia open', p_description := 'probe row, rolled back', p_category := 'other',
+  p_location := 'Probe Area', p_budget_min_cents := 4000, p_budget_max_cents := 6000)).id as jc \gset
+select tests.authenticate_as(:'wyn');
+select public.create_offer(p_amount_cents := 4500, p_job_id := :'jc', p_message := 'S3 wyn bid') as wbid \gset
+select tests.authenticate_as(:'cia');
+select is(public.accept_offer(:'wbid'), :'jc'::uuid, '6a: Cia accepts Wyn''s bid');
+select tests.authenticate_as(:'wyn');
+select is(public.accept_offer(:'wbid'), :'jc'::uuid, '6b: control: accepting again on a hire that stands answers with its job, as before');
+select tests.authenticate_as(:'ada');
+select public.ban_user(:'cia');
+select tests.authenticate_as(:'wyn');
+select throws_ok(format($$ select public.accept_offer(%L) $$, :'wbid'),
+  'P0001', 'This job was cancelled, so this offer can no longer be accepted.',
+  '6c: accepting again after the job was cancelled is refused with a sentence, not answered with the job');
+select tests.clear_auth();
+select is(
+  (select j.status::text || ' / ' || o.status::text from public.jobs j join public.job_offers o on o.id = :'wbid' where j.id = :'jc'),
+  'cancelled / accepted',
+  '6d: the refusal changed nothing: the job stays cancelled, the offer accepted'
+);
+select ok(
+  (select position('if v_offer.status = ''accepted'' and v_job.status = ''cancelled'' then' in s)
+          > position('select * into v_offer from public.job_offers where id = p_offer_id for update;' in s)
+      and position('select * into v_offer from public.job_offers where id = p_offer_id for update;' in s) > 0
+      and position('if v_offer.status = ''accepted'' and v_job.status = ''cancelled'' then' in s)
+          < position('return v_offer.job_id;' in s)
+     from (select prosrc as s from pg_proc where oid = 'public.accept_offer(uuid)'::regprocedure) x),
+  '6e: the cancelled check sits under the job and offer locks, before the accepted-offer shortcut'
 );
 
 -- ---------------------------------------------------------------------------

@@ -385,7 +385,8 @@ insert into access_pins values
   ('public.claim_notification_batch(integer)',                              '87a67fcce489158c672582ae5fa97475'),
   ('public.function_shape(oid)',                                            'a2ee5820ad07e1e9be9a979e0865c4d4'),
   ('public.active_guard_problem(oid)',                                      '6175984aa9ba32e8b34fdad4d948d3f1'),
-  ('public.accept_offer(uuid)',                                             '7801670a56324bdc11f2cc3727b6bd48'),
+  -- S3 (account_state_lock): accepting again after the job was cancelled says so.
+  ('public.accept_offer(uuid)',                                             '1d5f4a26ba4bcc651bdcea90861f0ae6'),
   ('public.counter_offer(uuid,integer)',                                    'bc49e2216f04e02a7faf2dae2a48cb9f'),
   -- S1 (stripe_truth_first) restates the two begin functions, pinned here from that file on (S1b re-set both).
   ('public.begin_job_payment(uuid)',                                        'ebbfef5f06f609db3a0058c56fdabc2c'),
