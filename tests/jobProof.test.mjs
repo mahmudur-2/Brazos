@@ -123,3 +123,17 @@ test('S8 review: a link signed for the person who signed out, answered after the
   assert.equal(await again, 'https://s/job1/a.jpg?token=old');
   assert.equal(world.signs.length, 3);
 });
+
+test('S8 review: a stored value whose path climbs out of its folder is never signed nor removed, and a broken link is nothing to delete', async () => {
+  const world = storageWorld();
+  const storage = await storageFor(world);
+  for (const value of ['storage://job-proof/job1/../job2/a.jpg', 'storage://job-proof/job1/./a.jpg', 'storage://job-proof//a.jpg',
+    'https://x.supabase.co/storage/v1/object/public/job-proof/job1/%2E%2E/job2/a.jpg']) {
+    assert.equal(await storage.resolveChatMediaUrl('job-proof', value), null, value);
+  }
+  assert.deepEqual(await storage.resolveChatMediaUrls('job-proof', ['storage://job-proof/job1/../job2/a.jpg']), [null]);
+  assert.deepEqual(world.signs, []);
+  assert.equal((await storage.deleteJobPhoto('storage://job-proof/job1/../job2/a.jpg')).error?.message, rules.DELETE_UNFINISHED_MESSAGE);
+  assert.deepEqual(await storage.deleteJobPhoto('https://x.supabase.co/storage/v1/object/public/job-photos/job1/%E0%A4%A.jpg'), { error: null });
+  assert.deepEqual(world.removes, []);
+});

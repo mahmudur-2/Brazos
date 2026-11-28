@@ -34,7 +34,11 @@ function pathFromPublicUrl(bucket: string, url: string): string | null {
   const marker = `/object/public/${bucket}/`;
   const idx = url.indexOf(marker);
   if (idx === -1) return null;
-  return decodeURIComponent(url.slice(idx + marker.length));
+  try {
+    return decodeURIComponent(url.slice(idx + marker.length));
+  } catch {
+    return null; // S8 review: a broken % sequence is no path, never a throw
+  }
 }
 
 function storageReference(bucket: string, path: string): string {
@@ -43,10 +47,9 @@ function storageReference(bucket: string, path: string): string {
 
 function pathFromStorageValue(bucket: string, value: string): string | null {
   const referencePrefix = `${STORAGE_REFERENCE_PREFIX}${bucket}/`;
-  if (value.startsWith(referencePrefix)) {
-    return value.slice(referencePrefix.length);
-  }
-  return pathFromPublicUrl(bucket, value);
+  const path = value.startsWith(referencePrefix) ? value.slice(referencePrefix.length) : pathFromPublicUrl(bucket, value);
+  // S8 review: an empty, '.' or '..' segment could point the signing or removal at another folder.
+  return path && path.split('/').every((part) => part !== '' && part !== '.' && part !== '..') ? path : null;
 }
 
 export type ChatMediaBucket = 'chat-photos' | 'job-proof';
