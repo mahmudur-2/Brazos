@@ -97,3 +97,29 @@ test('[static] R1: the photo, the full-screen viewer and the video sign a job-pr
   assert.match(read('components/PhotoViewer.tsx'), /const uri = useProofUri\(givenUri\);/);
   assert.match(read('components/JobVideo.tsx'), /useVideoPlayer\(useProofUri\(uri\),/);
 });
+
+test('S8 review: a link signed for the person who signed out, answered after the device forgot its links, is neither kept nor shown', async () => {
+  const world = storageWorld();
+  const answers = [];
+  const later = () => new Promise((resolve) => answers.push(resolve));
+  const signing = world.client.storage.from;
+  world.client.storage.from = (bucket) => ({
+    ...signing(bucket),
+    createSignedUrl: async (path) => { world.signs.push({ path }); await later(); return { data: { signedUrl: `https://s/${path}?token=old` }, error: null }; },
+    createSignedUrls: async (paths) => { world.signs.push({ paths }); await later(); return { data: paths.map((path) => ({ path, signedUrl: `https://s/${path}?token=old`, error: null })), error: null }; },
+  });
+  const storage = await storageFor(world);
+  const one = storage.resolveChatMediaUrl('job-proof', 'storage://job-proof/job1/a.jpg');
+  const many = storage.resolveChatMediaUrls('job-proof', ['storage://job-proof/job1/b.jpg']);
+  await new Promise((resolve) => setImmediate(resolve));
+  storage.clearSignedUrls();
+  answers.forEach((answer) => answer());
+  assert.equal(await one, null);
+  assert.deepEqual(await many, [null]);
+  // Nothing was kept: the next person's view signs again.
+  const again = storage.resolveChatMediaUrl('job-proof', 'storage://job-proof/job1/a.jpg');
+  await new Promise((resolve) => setImmediate(resolve));
+  answers.at(-1)();
+  assert.equal(await again, 'https://s/job1/a.jpg?token=old');
+  assert.equal(world.signs.length, 3);
+});

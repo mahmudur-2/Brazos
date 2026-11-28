@@ -66,10 +66,14 @@ export function isJobProofReference(value: string | null | undefined): value is 
  */
 const SIGNED_URL_REUSE_MS = 5 * 60 * 60 * 1000;
 const signedUrls = new Map<string, { url: string; signedAt: number }>();
+// S8 review: a signing call still in flight when the links are forgotten answers for the person who
+// left; one that sees this number changed keeps and shows nothing.
+let signedUrlsGeneration = 0;
 
 /** R7-d: forget every kept signed link (lib/signOut.ts forgetDevice, when the signed-in person changes). */
 export function clearSignedUrls(): void {
   signedUrls.clear();
+  signedUrlsGeneration += 1;
 }
 
 function keptSignedUrl(bucket: ChatMediaBucket, path: string): string | null {
@@ -110,9 +114,11 @@ export async function resolveChatMediaUrl(
   const kept = keptSignedUrl(bucket, path);
   if (kept) return kept;
 
+  const generation = signedUrlsGeneration;
   const { data, error } = await supabase.storage
     .from(bucket)
     .createSignedUrl(path, CHAT_SIGNED_URL_TTL_SECONDS);
+  if (generation !== signedUrlsGeneration) return null;
 
   if (!error && data?.signedUrl) {
     keepSignedUrl(bucket, path, data.signedUrl);
@@ -145,9 +151,11 @@ export async function resolveChatMediaUrls(
   if (pending.length === 0) return resolved;
 
   const paths = [...new Set(pending.map((entry) => entry.path))];
+  const generation = signedUrlsGeneration;
   const { data, error } = await supabase.storage
     .from(bucket)
     .createSignedUrls(paths, CHAT_SIGNED_URL_TTL_SECONDS);
+  if (generation !== signedUrlsGeneration) return values.map(() => null);
   const byPath = new Map<string, string>();
   if (!error && data) {
     for (const row of data) {
