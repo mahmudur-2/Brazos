@@ -15,7 +15,7 @@ export const PHONE_AUTH_MESSAGES: Record<PhoneAuthErrorCode, string> = {
   'invalid-phone': 'Enter a valid phone number.',
   'provider-disabled': 'Sign-in by text message is not switched on yet.',
   'sms-not-configured':
-    "We couldn't send a text message right now. Use your email and password instead.",
+    "We couldn't send a text message right now. Try again in a moment.",
   'rate-limited': 'Too many requests. Wait a moment before trying again.',
   'too-many-attempts':
     'Too many incorrect codes. Request a new one to try again.',
@@ -23,12 +23,12 @@ export const PHONE_AUTH_MESSAGES: Record<PhoneAuthErrorCode, string> = {
   'expired-code': 'That code has expired. Request a new one.',
   network: "We couldn't reach the network. Check your connection and try again.",
   'unknown-account':
-    "We couldn't send a code to that number. Create an account, or sign in with your email.",
+    "We couldn't send a code to that number. Check it, or create an account.",
   'identity-conflict':
-    'That number is already connected to an account. Sign in with your email instead.',
+    'That number is already connected to an account. Sign in with it instead.',
   'stale-challenge':
     'That code request is no longer valid. Start again with your phone number.',
-  unknown: "Something went wrong. Try again, or use your email and password.",
+  unknown: 'Something went wrong. Try again.',
 };
 
 export function phoneAuthError(

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import {
   AccessibilityInfo,
   Animated,
@@ -13,13 +13,19 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { SelectMark } from '../components/SelectMark';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useNavigation } from '@react-navigation/native';
+import { createNativeStackNavigator, type NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AuthButton } from '../components/AuthButton';
 import { MarkdownText } from '../components/MarkdownText';
 import { useAuth } from '../hooks/useAuth';
 import { useReducedMotion } from '../hooks/useReducedMotion';
-import { confirmAsync } from '../lib/dialog';
+import { alertAsync, confirmAsync } from '../lib/dialog';
+import { userMessage } from '../lib/errorMessage';
+import type { LegalGateStackParamList } from '../lib/navigation';
+import { Button } from '../ui/primitives';
+import { DeleteAccountScreen } from './DeleteAccountScreen';
 import {
   acceptCurrentDocuments,
   LEGAL_DOCUMENTS,
@@ -34,13 +40,60 @@ import {
   authType,
 } from '../lib/authTheme';
 import { USE_NATIVE_DRIVER } from '../lib/motion';
-import { litCardStyle, screenGround, themedStyles, useThemeColors, type ColorPalette } from '../lib/theme';
+import { litCardStyle, screenGround, spacing, themedStyles, useThemeColors, type ColorPalette } from '../lib/theme';
 import { Announce } from '../hooks/useAnnounce';
 
 /** How long the "scroll to the end" hint stays up on its own. */
 const GUIDANCE_MS = 1800;
 const CHECK_MS = 200;
 const UNLOCK_MS = 220;
+
+const Stack = createNativeStackNavigator<LegalGateStackParamList>();
+
+/**
+ * P9-12 (Apple 5.1.1(v)) — the gate shown on its own (App.tsx: revised Terms, or the Terms check
+ * that did not load) in its own stack, so its "Delete Account" opens the existing delete screen
+ * without accepting, as SuspendedAccountFlow does. `children` is the first screen.
+ */
+export function LegalGateFlow({ children }: { children: ReactElement }) {
+  const { palette: colors } = useThemeColors();
+  return (
+    <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+      <Stack.Screen name="LegalGate">{() => children}</Stack.Screen>
+      <Stack.Screen name="DeleteAccount">{() => <DeleteAccountScreen gate />}</Stack.Screen>
+    </Stack.Navigator>
+  );
+}
+
+/** P9-12: the way out under the Terms check that did not load (App.tsx), inside LegalGateFlow. */
+export function LegalGateExits() {
+  const navigation = useNavigation<NativeStackNavigationProp<LegalGateStackParamList>>();
+  const { logout } = useAuth();
+  const insets = useSafeAreaInsets();
+  const { palette: colors } = useThemeColors();
+  const styles = stylesFor(colors);
+  const [signingOut, setSigningOut] = useState(false);
+
+  async function handleSignOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    const { error } = await logout();
+    setSigningOut(false);
+    if (error) await alertAsync('Sign out failed', userMessage(error));
+  }
+
+  return (
+    <View style={[styles.exits, { paddingBottom: insets.bottom + spacing.md }]}>
+      <Button
+        title="Delete Account"
+        variant="quiet"
+        onPress={() => navigation.navigate('DeleteAccount')}
+        disabled={signingOut}
+      />
+      <Button title="Sign Out" variant="quiet" onPress={() => void handleSignOut()} loading={signingOut} />
+    </View>
+  );
+}
 
 type LegalGateScreenProps = {
   /** Called once acceptance has been recorded, so the app can continue. */
@@ -56,7 +109,7 @@ type LegalGateScreenProps = {
  * "has this user accepted the current version" rather than on "is this a new
  * sign-up" means a future revision re-prompts everyone automatically.
  *
- * Signing out is deliberately the only way past it without accepting.
+ * Signing out and deleting the account (P9-12) are the only ways past it without accepting.
  *
  * It renders on the emerald/ivory auth palette rather than the in-app cream
  * one because of where it sits: it is the last step of getting in. Nothing
@@ -66,6 +119,8 @@ type LegalGateScreenProps = {
  */
 export function LegalGateScreen({ onAccepted }: LegalGateScreenProps) {
   const { logout } = useAuth();
+  // Inside LegalGateFlow or OnboardingFlow, both of which register DeleteAccount.
+  const navigation = useNavigation<NativeStackNavigationProp<LegalGateStackParamList>>();
   const reducedMotion = useReducedMotion();
   // 2026-09-27 (the Lux remake, ruling 15): the gate follows the scheme —
   // today's layout exactly, every colour a palette role, the Lux ground in
@@ -420,15 +475,27 @@ export function LegalGateScreen({ onAccepted }: LegalGateScreenProps) {
             }
           />
 
-          <Pressable
-            onPress={handleSignOut}
-            hitSlop={8}
-            disabled={saving}
-            style={styles.signOutRow}
-            accessibilityRole="button"
-          >
-            <Text style={styles.signOut}>Sign out</Text>
-          </Pressable>
+          {/* P9-12: side by side, so the reader keeps its height. */}
+          <View style={styles.exitRow}>
+            <Pressable
+              onPress={handleSignOut}
+              hitSlop={8}
+              disabled={saving}
+              style={styles.signOutRow}
+              accessibilityRole="button"
+            >
+              <Text style={styles.signOut}>Sign Out</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => navigation.navigate('DeleteAccount')}
+              hitSlop={8}
+              disabled={saving}
+              style={styles.signOutRow}
+              accessibilityRole="button"
+            >
+              <Text style={styles.signOut}>Delete Account</Text>
+            </Pressable>
+          </View>
         </View>
       </View>
     </SafeAreaView>
@@ -725,6 +792,18 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     flex: 1,
     ...authType.note,
     color: colors.ink,
+  },
+  // LegalGateExits, under the Terms check that did not load: the in-app measure.
+  exits: {
+    alignSelf: 'stretch',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+  },
+  exitRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    columnGap: authSpacing.xl,
   },
   signOutRow: {
     minHeight: 44,

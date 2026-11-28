@@ -502,7 +502,8 @@ test('[static] every server call reachable from the gate is in the allowed set',
   assert.match(screenSrc, /import \{ cardRemovalMessage, removeEverySavedCard \} from '\.\.\/lib\/paymentMethods';/);
   // The delete screen inside the gate: the blocker read, the card step, the delete, the local sign-out.
   const del = flat(read('screens/DeleteAccountScreen.tsx'));
-  assert.match(del, /const \{ user, suspended \} = useAuth\(\); const inGate = suspended === true;/);
+  // P9-12: the same gate rules when a Terms gate opens it (`gate`).
+  assert.match(del, /const \{ user, suspended \} = useAuth\(\); const inGate = suspended === true \|\| gate === true;/);
   assert.match(del, /const list = formatBlockerList\(data, \{ routable: !inGate \}\);/);
   // fetchJobById and the Earnings route are reached only through a ROUTED row's press.
   assert.match(del, /if \(!row\.route\) return <Card level="well" style=\{styles\.blockerRow\}>\{body\}<\/Card>;/);

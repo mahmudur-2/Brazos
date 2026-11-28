@@ -3,6 +3,7 @@ import { useNavigation } from '@react-navigation/native';
 import { authColors } from '../lib/authTheme';
 import type { OnboardingStackNavigation, OnboardingStackParamList } from '../lib/navigation';
 import type { LandingPreference } from '../lib/setupState';
+import { DeleteAccountScreen } from './DeleteAccountScreen';
 import { LegalGateScreen } from './LegalGateScreen';
 import { SetupScreen } from './SetupScreen';
 
@@ -58,6 +59,9 @@ export function OnboardingFlow({
       >
         {() => <LegalGateRoute onLegalAccepted={onLegalAccepted} />}
       </Stack.Screen>
+
+      {/* P9-12: the gate's "Delete Account", without accepting: the existing screen. */}
+      <Stack.Screen name="DeleteAccount">{() => <DeleteAccountScreen gate />}</Stack.Screen>
     </Stack.Navigator>
   );
 }

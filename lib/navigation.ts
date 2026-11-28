@@ -87,9 +87,17 @@ export type AuthStackNavigation = NativeStackNavigationProp<AuthStackParamList>;
 export type OnboardingStackParamList = {
   Setup: undefined;
   LegalGate: undefined;
+  DeleteAccount: undefined;
 };
 
 export type OnboardingStackNavigation = NativeStackNavigationProp<OnboardingStackParamList>;
+
+// P9-12: the Terms gate shown on its own (revised Terms, or the Terms check that did not load),
+// with the existing delete screen a push away.
+export type LegalGateStackParamList = {
+  LegalGate: undefined;
+  DeleteAccount: undefined;
+};
 
 // ===========================================================================
 // The mode split (BRAZOS_MASTER_PLAN.md §F, enforcement mechanism 1)

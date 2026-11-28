@@ -43,7 +43,7 @@ import { ModeShell } from './navigation/ModeShell';
 import { AuthFlow } from './screens/AuthFlow';
 import { OnboardingFlow } from './screens/OnboardingFlow';
 import { LaunchScreen } from './screens/LaunchScreen';
-import { LegalGateScreen } from './screens/LegalGateScreen';
+import { LegalGateExits, LegalGateFlow, LegalGateScreen } from './screens/LegalGateScreen';
 import { SuspendedAccountFlow } from './screens/SuspendedAccountScreen';
 import { ScreenStateView } from './ui/templates';
 import { useLegalGate } from './hooks/useLegalGate';
@@ -244,31 +244,40 @@ function RootNavigator() {
   // admits by default and never fakes an accepted state. B6: an account whose
   // acceptance of the current versions the server already confirmed on this
   // device never reaches this (useLegalGate admits it from lib/legalCache);
-  // offline, the shared template's offline state says so plainly.
+  // offline, the shared template's offline state says so plainly. P9-12: never a dead end — Delete
+  // Account and Sign Out stay under it.
   if (legal.state === 'unknown') {
     return (
-      <View style={[styles.loader, { backgroundColor: palette.background }]}>
-        <ScreenStateView
-          state={
-            online
-              ? {
-                  kind: 'error',
-                  message:
-                    'The Terms of Service check didn’t load. Check your connection and try again.',
-                  onRetry: legal.recheck,
-                }
-              : { kind: 'offline', onRetry: legal.recheck }
-          }
-        />
-      </View>
+      <LegalGateFlow>
+        <View style={[styles.loader, { backgroundColor: palette.background }]}>
+          <ScreenStateView
+            state={
+              online
+                ? {
+                    kind: 'error',
+                    message:
+                      'The Terms of Service check didn’t load. Check your connection and try again.',
+                    onRetry: legal.recheck,
+                  }
+                : { kind: 'offline', onRetry: legal.recheck }
+            }
+          />
+          <LegalGateExits />
+        </View>
+      </LegalGateFlow>
     );
   }
 
   // Still reached on its own for the case setup does not cover: an existing,
   // long-since-set-up account whose accepted version no longer matches the
   // current one. That is a blocking re-prompt, not onboarding.
+  // P9-12: in its own stack, so its "Delete Account" opens the existing delete screen.
   if (legal.state === 'needs_acceptance') {
-    return <LegalGateScreen onAccepted={legal.markAccepted} />;
+    return (
+      <LegalGateFlow>
+        <LegalGateScreen onAccepted={legal.markAccepted} />
+      </LegalGateFlow>
+    );
   }
 
   return <MainTabs />;

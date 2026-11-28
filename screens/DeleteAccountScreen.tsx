@@ -48,15 +48,15 @@ import { Card } from '../components/Card';
 
 const CONFIRM_WORD = 'DELETE';
 
-export function DeleteAccountScreen() {
+export function DeleteAccountScreen({ gate }: { gate?: boolean }) {
   const { palette: colors } = useThemeColors();
   const styles = stylesFor(colors);
   const navigation = useNavigation<ProfileStackNavigation>();
   const { user, suspended } = useAuth();
   // B1: opened from the suspended screen (App.tsx AccountGate). The same blockers, the same card
   // step and the same delete; no row opens another screen (none is open to a suspended account),
-  // and each row names support instead.
-  const inGate = suspended === true;
+  // and each row names support instead. P9-12: the same when opened from a Terms gate (`gate`).
+  const inGate = suspended === true || gate === true;
   const openingRef = useRef(false);
 
   const [loading, setLoading] = useState(true);
