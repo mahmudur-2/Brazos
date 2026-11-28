@@ -377,7 +377,10 @@ insert into access_pins values
   ('public.review_is_revealed(uuid,uuid,uuid,timestamp with time zone)',    'f8ca671dbb4525bbd2f64973fb0d692f'),
   ('public.notify_admins(text,text,text,jsonb,text)',                       '7cb457548415cf00dc72f7f108b9cac6'),
   ('public.notify_admins_on_report()',                                      'b6861ce3eca9dc326e47b07e9e267751'),
-  ('public.require_active_caller()',                                        '30e636892f99acbda1a21cf6c235a037'),
+  -- S3 (account_state_lock) restates the guard (the caller's account lock, volatile, deleted first)
+  -- and the banned read (false for a deleted account), pinned here from that file on.
+  ('public.require_active_caller()',                                        '79240a46eadeb9c1ac92c3aa2e01df65'),
+  ('public.current_user_is_banned()',                                       'c4bd2e7a8863f2d7ef9504a5aa5bc139'),
   ('public.admit_user_call(uuid,text,integer,interval,boolean)',            '4b97cc045948e7966d7e085e944e37fe'),
   ('public.claim_notification_batch(integer)',                              '87a67fcce489158c672582ae5fa97475'),
   ('public.function_shape(oid)',                                            'a2ee5820ad07e1e9be9a979e0865c4d4'),
@@ -424,8 +427,8 @@ $f$;
 
 select is(
   (select count(*) || ' pinned; broken: ' || coalesce(pg_temp.access_pins_broken(), 'none') from access_pins),
-  '45 pinned; broken: none',
-  '6a: A8-06: each of the 45 functions the access lane writes on purpose (the fingerprint helper included; O1''s eight, the code map O1 restates, and S5''s admin_decide_line) has the definition (body, settings, shape) it was reviewed with'
+  '46 pinned; broken: none',
+  '6a: A8-06: each of the 46 functions the access lane writes on purpose (the fingerprint helper included; O1''s eight, the code map O1 restates, S5''s admin_decide_line and S3''s banned read) has the definition (body, settings, shape) it was reviewed with'
 );
 
 -- The red control: one setting added to begin_tip_payment, its body untouched, is named.

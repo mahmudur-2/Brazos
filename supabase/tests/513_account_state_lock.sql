@@ -1,0 +1,194 @@
+-- 513_account_state_lock.sql — night 2026-11-28, S3 (20261128090000_account_state_lock.sql): an
+-- account's state (active, suspended, deleted) is decided under ONE lock, the account lock
+-- (lock_account, ban_switch 2c), and every action that depends on it reads the state after it holds
+-- that lock.
+--   §1 the guard takes the caller's account lock, shared, in every guarded function (a plpgsql writer,
+--      a stable sql reader, the push and the profile writers); an exempt function takes none.
+--   §2 the guard's own order: the mark, then the lock, then the reads; volatile, so its reads after a
+--      wait see what committed meanwhile.
+--   §3 the lock order of the whole catalog: an account lock before any row lock, exclusive only in the
+--      ban, the deletion and the repair pass, and one account lock only in each of them.
+--   §4 a deleted account is no longer active, also when it was suspended first.
+--   §5 a guarded reader still answers in a read-only transaction (the shared lock is no write).
+--
+-- One session proves the locks are TAKEN, in which ORDER, and that each read is made again after them
+-- (the state changed between two calls). That a call which WAITED for a ban or a deletion then reads
+-- what committed is proven with two sessions on the local stack, not in this suite.
+--
+-- THE CAST: Ada (admin); Lia, Pia, Ron, Uma (one guarded call each) and Eve (an exempt call only);
+-- Bart (suspended, then deleted), Bea (suspended), Dee (deleted), Ola (active, for §5). Everything
+-- rolls back.
+\set tests_included 1
+\ir _helpers.sql
+
+begin;
+set local search_path = public, extensions, pg_temp;
+select plan(7);
+
+-- The account lock rows this backend holds for one account: the modes, in order (471's reader).
+create function pg_temp.account_locks(p_id uuid) returns text language sql as $$
+  select string_agg(l.mode, ', ' order by l.mode)
+  from pg_catalog.pg_locks l
+  where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.granted
+    and l.classid = 400500 and l.objsubid = 2 and l.objid = hashtext(p_id::text)::oid
+$$;
+create function pg_temp.err_of(p_sql text) returns text language plpgsql as $f$
+declare
+  v_state text;
+  v_msg text;
+  v_hint text;
+begin
+  execute p_sql;
+  return 'no error';
+exception when others then
+  get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text, v_hint = pg_exception_hint;
+  return v_state || ' | ' || v_msg || ' | ' || coalesce(v_hint, '');
+end
+$f$;
+grant execute on function pg_temp.account_locks(uuid), pg_temp.err_of(text) to anon, authenticated, service_role;
+
+select tests.create_user('s3.ada@brazos.test',  'Ada Admin')   as ada  \gset
+select tests.create_user('s3.lia@brazos.test',  'Lia Lister')  as lia  \gset
+select tests.create_user('s3.pia@brazos.test',  'Pia Profile') as pia  \gset
+select tests.create_user('s3.ron@brazos.test',  'Ron Reader')  as ron  \gset
+select tests.create_user('s3.uma@brazos.test',  'Uma Updater') as uma  \gset
+select tests.create_user('s3.eve@brazos.test',  'Eve Exempt')  as eve  \gset
+select tests.create_user('s3.bart@brazos.test', 'Bart Both')   as bart \gset
+select tests.create_user('s3.bea@brazos.test',  'Bea Banned')  as bea  \gset
+select tests.create_user('s3.dee@brazos.test',  'Dee Deleted') as dee  \gset
+select tests.create_user('s3.ola@brazos.test',  'Ola Active')  as ola  \gset
+update public.profiles set is_admin = true where id = :'ada';
+
+-- ---------------------------------------------------------------------------
+-- 1. The guard takes the caller's account lock, shared.
+-- ---------------------------------------------------------------------------
+select is(
+  row(pg_temp.account_locks(:'lia'), pg_temp.account_locks(:'pia'), pg_temp.account_locks(:'ron'),
+      pg_temp.account_locks(:'uma'), pg_temp.account_locks(:'eve')),
+  row(null::text, null::text, null::text, null::text, null::text),
+  '1a: before any call, no account lock is held for the five'
+);
+select tests.authenticate_as(:'lia');
+select (public.create_job(p_title := 'S3 lia open', p_description := 'probe row, rolled back', p_category := 'other',
+  p_location := 'Probe Area', p_budget_min_cents := 4000, p_budget_max_cents := 6000)).id as jl \gset
+select tests.authenticate_as(:'pia');
+select public.register_push_token('ExponentPushToken[s3-pia]', 'ios');
+select tests.authenticate_as(:'ron');
+select count(*) from public.get_my_profile();
+select tests.authenticate_as(:'uma');
+select count(*) from public.update_my_profile('{"bio": "S3 probe"}'::jsonb);
+select tests.authenticate_as(:'eve');
+select public.current_user_is_banned();
+select tests.clear_auth();
+select is(
+  row(pg_temp.account_locks(:'lia'), pg_temp.account_locks(:'pia'), pg_temp.account_locks(:'ron'),
+      pg_temp.account_locks(:'uma'), pg_temp.account_locks(:'eve')),
+  row('ShareLock'::text, 'ShareLock'::text, 'ShareLock'::text, 'ShareLock'::text, null::text),
+  '1b: create_job, register_push_token, get_my_profile (a stable sql reader) and update_my_profile each hold the caller''s account lock, shared, until the transaction ends; current_user_is_banned (exempt) takes none'
+);
+
+-- ---------------------------------------------------------------------------
+-- 2. The guard's own order, and a fresh read after the wait.
+-- ---------------------------------------------------------------------------
+select ok(
+  (select p.provolatile = 'v'
+      and position('if current_setting(''brazos.inactive_ok'', true) = v_uid::text then' in p.prosrc) > 0
+      and position('perform public.lock_account(v_uid, true);' in p.prosrc)
+          > position('if current_setting(''brazos.inactive_ok'', true) = v_uid::text then' in p.prosrc)
+      and position('if public.is_profile_active(v_uid) then' in p.prosrc)
+          > position('perform public.lock_account(v_uid, true);' in p.prosrc)
+      and position('from public.profiles p' in p.prosrc) > position('perform public.lock_account(v_uid, true);' in p.prosrc)
+     from pg_catalog.pg_proc p where p.oid = 'public.require_active_caller()'::regprocedure),
+  '2a: the guard is volatile and reads the account only after the mark and the account lock'
+);
+
+-- ---------------------------------------------------------------------------
+-- 3. The lock order of the catalog. Red controls: a function that takes a row lock before the account
+--    lock, and one that takes an exclusive account lock.
+-- ---------------------------------------------------------------------------
+create schema s3_red;
+create function s3_red.row_first() returns void language plpgsql as $f$
+begin
+  perform 1 from public.jobs for update;
+  perform public.lock_account(gen_random_uuid(), true);
+end
+$f$;
+create function s3_red.exclusive() returns void language plpgsql as $f$
+begin
+  perform public.lock_account(gen_random_uuid(), false);
+end
+$f$;
+select is(
+  (select string_agg(x.fn || ': ' || x.problem, '; ' order by x.fn)
+     from (
+       select p.oid::regprocedure::text as fn,
+              concat_ws(', ',
+                case when s.row_at > 0 and s.row_at < s.lock_at then 'a row lock before the account lock' end,
+                case when s.excl then 'exclusive' end,
+                case when s.excl and s.n_locks <> 1 then 'more than one account lock' end) as problem
+       from pg_catalog.pg_proc p
+       cross join lateral (
+         select position('lock_account(' in p.prosrc) as lock_at,
+                coalesce((select min(m.at) from (
+                   select position(w in lower(p.prosrc)) as at
+                   from unnest(array['for update', 'for share', 'for no key update', 'for key share']) w) m
+                  where m.at > 0), 0) as row_at,
+                p.prosrc ~ 'lock_account\([^;]*,\s*false\)' as excl,
+                (length(p.prosrc) - length(replace(p.prosrc, 'lock_account(', ''))) / length('lock_account(') as n_locks
+       ) s
+       where p.pronamespace in ('public'::regnamespace, 's3_red'::regnamespace)
+         and p.oid <> 'public.lock_account(uuid,boolean)'::regprocedure
+         and s.lock_at > 0
+     ) x
+    where x.problem <> ''),
+  'ban_user(uuid,uuid): exclusive; delete_my_account(): exclusive; '
+  'repair_suspended_jobs(): exclusive; s3_red.exclusive(): exclusive; '
+  's3_red.row_first(): a row lock before the account lock',
+  '3a: every function that names the account lock takes it before its first row lock; only the ban, the deletion and the repair pass take it exclusive, each one account lock; the two red controls are listed'
+);
+
+-- ---------------------------------------------------------------------------
+-- 4. Deleted first: a deleted account is no longer active, also when it was suspended before.
+-- ---------------------------------------------------------------------------
+select tests.authenticate_as(:'ada');
+select public.ban_user(:'bart');
+select public.ban_user(:'bea');
+select tests.authenticate_as(:'bart');
+select public.delete_my_account();
+select tests.authenticate_as(:'dee');
+select public.delete_my_account();
+select tests.clear_auth();
+create temp table asked (who text primary key, guard text, banned text);
+grant select, insert on asked to authenticated;
+select tests.authenticate_as(:'bart');
+insert into asked values ('bart', pg_temp.err_of('select public.get_my_profile()'), public.current_user_is_banned()::text);
+select tests.authenticate_as(:'bea');
+insert into asked values ('bea', pg_temp.err_of('select public.get_my_profile()'), public.current_user_is_banned()::text);
+select tests.authenticate_as(:'dee');
+insert into asked values ('dee', pg_temp.err_of('select public.get_my_profile()'), public.current_user_is_banned()::text);
+select tests.clear_auth();
+select is(
+  (select string_agg(a.who || ': ' || a.guard || ' / banned=' || a.banned, '; ' order by a.who) from asked a),
+  'bart: P0001 | This account is no longer active. | account_inactive / banned=false; '
+  'bea: P0001 | This account has been suspended for violating the Brazos community rules. Contact support if you think this is a mistake. | account_suspended / banned=true; '
+  'dee: P0001 | This account is no longer active. | account_inactive / banned=false',
+  '4a: suspended then deleted reads as deleted (account_inactive, not banned); suspended alone and deleted alone as before'
+);
+select is(
+  (select row(p.banned, p.deleted_at is not null) from public.profiles p where p.id = :'bart'),
+  row(true, true),
+  '4b: ground truth: the deleted account keeps its ban flag (deletion never launders a ban)'
+);
+
+-- ---------------------------------------------------------------------------
+-- 5. A read-only transaction (PostgREST runs a stable call so): the guard's shared lock is no write.
+--    Last, because nothing after it may write.
+-- ---------------------------------------------------------------------------
+set local transaction_read_only = on;
+select tests.authenticate_as(:'ola');
+select lives_ok($$ select count(*) from public.get_my_profile() $$,
+  '5a: a stable guarded reader answers an active caller in a read-only transaction');
+select tests.clear_auth();
+
+select * from finish();
+rollback;

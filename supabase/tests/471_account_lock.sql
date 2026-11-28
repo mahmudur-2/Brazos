@@ -113,8 +113,10 @@ select (public.create_job(p_title := 'LK cora open', p_description := 'probe row
 select tests.authenticate_as(:'wil');
 select public.create_offer(p_amount_cents := 4500, p_job_id := :'jc', p_message := 'LK wil bid') as wbid \gset
 select tests.clear_auth();
-select is(row(pg_temp.account_locks(:'cora'), pg_temp.account_locks(:'wil')), row(null::text, null::text),
-  '2j: before the counter, no account lock is held for Cora or Wil (guard)');
+-- S3 (account_state_lock): the guard takes the caller's account lock, shared, so Cora's post and
+-- Wil's bid already hold their own; the counter below takes them again (2l).
+select is(row(pg_temp.account_locks(:'cora'), pg_temp.account_locks(:'wil')), row('ShareLock'::text, 'ShareLock'::text),
+  '2j: before the counter, Cora and Wil hold their own account locks, shared, from the guard of create_job and create_offer (S3)');
 select tests.authenticate_as(:'cora');
 select isnt(public.counter_offer(:'wbid', 5000), null::uuid, '2k: Cora counters Wil''s bid (guard)');
 select tests.clear_auth();
