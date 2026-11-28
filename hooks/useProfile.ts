@@ -101,6 +101,8 @@ export function useProfile() {
    * half of the availability bug that a shared read alone would not fix.
    */
   const setProfile = useCallback((next: Profile | null) => {
+    // A3: a row of another account (a save that lands after a sign-out or a switch) is not ours.
+    if (next && next.id !== snapshot.userId) return;
     publish({ profile: next });
   }, []);
 
