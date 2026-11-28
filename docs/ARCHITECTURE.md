@@ -79,9 +79,9 @@ Navigation resolves an untargeted NAVIGATE against the tab navigator only, and n
 routing targets MyJobs in both modes.
 
 Customer Home roots at `HomeMain`, worker Home at `WorkerHome`; the worker's Home stack carries the
-offer flow (`WorkerResults`, `JobDetail`, `SubmitBid`, `BidSent`). The other four stacks (MyJobs,
+offer flow (`WorkerResults`, `JobDetail`; the bid form is a sheet on `JobDetail`). The other four stacks (MyJobs,
 Messages, Map, Profile) are declared once in `navigation/sharedStacks.tsx` and mounted by both
-trees. MyJobs carries the hire loop (`CompareBids`, `BidDetail`, `Counteroffer`, `Checkout`,
+trees. MyJobs carries the hire loop (`BidDetail`, `Counteroffer`, `Checkout`,
 `JobConfirmed`) and the work loop (`WorkerJob`, `ApproveOrDispute`, `ReviewAndTip`). Profile
 carries account surfaces including `DeleteAccount`.
 
