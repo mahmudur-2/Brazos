@@ -35,7 +35,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(34);
+select plan(37);
 
 -- The account lock rows this backend holds for one account: the modes, in order (471's reader).
 create function pg_temp.account_locks(p_id uuid) returns text language sql as $$
@@ -136,9 +136,15 @@ select ok(
 );
 
 -- ---------------------------------------------------------------------------
--- 3. The lock order of the catalog. Red controls: a function that takes a row lock before the account
---    lock, and one that takes an exclusive account lock.
+-- 3. The lock order of the catalog, read case-blind and without -- comments. For every function that
+--    names an account lock (lock_account, or the guard, which takes one): its LAST account lock comes
+--    before its first row lock or row write; an exclusive lock is its last account lock; and every
+--    account lock names its mode. Red controls, one per shape the rule must refuse.
 -- ---------------------------------------------------------------------------
+create function pg_temp.last_pos(p_body text, p_token text) returns integer language sql immutable as $$
+  select case when position(p_token in p_body) = 0 then 0
+              else length(p_body) - position(reverse(p_token) in reverse(p_body)) - length(p_token) + 2 end
+$$;
 create schema s3_red;
 create function s3_red.row_first() returns void language plpgsql as $f$
 begin
@@ -151,33 +157,82 @@ begin
   perform public.lock_account(gen_random_uuid(), false);
 end
 $f$;
+create function s3_red.second_after_row() returns void language plpgsql as $f$
+begin
+  perform public.lock_account(gen_random_uuid(), true);
+  perform 1 from public.jobs for update;
+  perform public.lock_account(gen_random_uuid(), true);
+end
+$f$;
+create function s3_red.write_first() returns void language plpgsql as $f$
+begin
+  update public.jobs set title = title where false;
+  perform public.lock_account(gen_random_uuid(), true);
+end
+$f$;
+create function s3_red.upper_case() returns void language plpgsql as $f$
+BEGIN
+  PERFORM 1 FROM public.jobs FOR UPDATE;
+  PERFORM PUBLIC.LOCK_ACCOUNT(gen_random_uuid(), TRUE);
+END
+$f$;
+create function s3_red.comment_hides() returns void language plpgsql as $f$
+begin
+  -- perform public.lock_account(x, true);
+  perform 1 from public.jobs for update;
+  perform public.lock_account(gen_random_uuid(), true);
+end
+$f$;
+create function s3_red.after_exclusive() returns void language plpgsql as $f$
+begin
+  perform public.lock_account(gen_random_uuid(), false);
+  perform public.lock_account(gen_random_uuid(), true);
+end
+$f$;
+create function s3_red.mode_unknown(p boolean) returns void language plpgsql as $f$
+begin
+  perform public.lock_account(gen_random_uuid(), p);
+end
+$f$;
 select is(
   (select string_agg(x.fn || ': ' || x.problem, '; ' order by x.fn)
      from (
        select p.oid::regprocedure::text as fn,
               concat_ws(', ',
-                case when s.row_at > 0 and s.row_at < s.lock_at then 'a row lock before the account lock' end,
-                case when s.excl then 'exclusive' end,
-                case when s.excl and s.n_locks <> 1 then 'more than one account lock' end) as problem
+                case when s.row_at > 0 and s.row_at < s.last_lock then 'a row lock or write before an account lock' end,
+                case when s.excl_at > 0 then 'exclusive' end,
+                case when s.excl_at > 0 and s.last_lock > s.excl_at then 'an account lock after the exclusive one' end,
+                case when s.n_any <> s.n_moded then 'an account lock of unknown mode' end) as problem
        from pg_catalog.pg_proc p
+       cross join lateral (select regexp_replace(lower(p.prosrc), '--[^\n]*', '', 'g') as b) c
        cross join lateral (
-         select position('lock_account(' in p.prosrc) as lock_at,
+         select greatest(pg_temp.last_pos(c.b, 'lock_account('), pg_temp.last_pos(c.b, 'require_active_caller(')) as last_lock,
                 coalesce((select min(m.at) from (
-                   select position(w in lower(p.prosrc)) as at
-                   from unnest(array['for update', 'for share', 'for no key update', 'for key share']) w) m
+                   select position(w in c.b) as at
+                   from unnest(array['for update', 'for share', 'for no key update', 'for key share',
+                                     'update public.', 'delete from public.', 'insert into public.']) w) m
                   where m.at > 0), 0) as row_at,
-                p.prosrc ~ 'lock_account\([^;]*,\s*false\)' as excl,
-                (length(p.prosrc) - length(replace(p.prosrc, 'lock_account(', ''))) / length('lock_account(') as n_locks
+                coalesce(position(substring(c.b from 'lock_account\([^;]*,\s*false\)') in c.b), 0) as excl_at,
+                (length(c.b) - length(replace(c.b, 'lock_account(', ''))) / length('lock_account(') as n_any,
+                (select count(*) from regexp_matches(c.b, 'lock_account\([^;]*,\s*(true|false)\)', 'g')) as n_moded
        ) s
        where p.pronamespace in ('public'::regnamespace, 's3_red'::regnamespace)
          and p.oid <> 'public.lock_account(uuid,boolean)'::regprocedure
-         and s.lock_at > 0
+         and s.last_lock > 0
      ) x
     where x.problem <> ''),
   'ban_user(uuid,uuid): exclusive; delete_my_account(): exclusive; '
-  'repair_suspended_jobs(): exclusive; s3_red.exclusive(): exclusive; '
-  's3_red.row_first(): a row lock before the account lock; unban_user(uuid): exclusive',
-  '3a: every function that names the account lock takes it before its first row lock; only the ban, the unban, the deletion and the repair pass take it exclusive, each one account lock; the two red controls are listed'
+  'repair_suspended_jobs(): exclusive; '
+  's3_red.after_exclusive(): exclusive, an account lock after the exclusive one; '
+  's3_red.comment_hides(): a row lock or write before an account lock; '
+  's3_red.exclusive(): exclusive; '
+  's3_red.mode_unknown(boolean): an account lock of unknown mode; '
+  's3_red.row_first(): a row lock or write before an account lock; '
+  's3_red.second_after_row(): a row lock or write before an account lock; '
+  's3_red.upper_case(): a row lock or write before an account lock; '
+  's3_red.write_first(): a row lock or write before an account lock; '
+  'unban_user(uuid): exclusive',
+  '3a: every function that takes an account lock (itself or through the guard) takes its last one before its first row lock or write; only the ban, the unban, the deletion and the repair pass take one exclusive, as their last; every lock names its mode; the eight red controls are listed, each for its own reason'
 );
 
 -- ---------------------------------------------------------------------------
@@ -345,6 +400,27 @@ select is(
   0::bigint,
   '9e: the refusals wrote nothing'
 );
+-- The order in the body: the lock before the account is read and before the row is written. Red
+-- control: the same body with the lock moved after the write.
+create function s3_red.spa_late(p_user_id uuid, p_account_id text) returns text language plpgsql as $f$
+begin
+  insert into public.payment_accounts as a (user_id, stripe_account_id) values (p_user_id, p_account_id);
+  if not exists (select 1 from public.profiles p where p.id = p_user_id) then return null; end if;
+  perform public.lock_account(p_user_id, true);
+  return p_account_id;
+end
+$f$;
+create function pg_temp.spa_order_ok(p_fn regprocedure) returns boolean language sql as $$
+  select position('perform public.lock_account(p_user_id, true);' in p.prosrc) > 0
+     and position('perform public.lock_account(p_user_id, true);' in p.prosrc) < position('from public.profiles p' in p.prosrc)
+     and position('perform public.lock_account(p_user_id, true);' in p.prosrc) < position('insert into public.payment_accounts' in p.prosrc)
+    from pg_catalog.pg_proc p where p.oid = p_fn
+$$;
+select is(
+  row(pg_temp.spa_order_ok('public.set_payment_account(uuid,text)'::regprocedure), pg_temp.spa_order_ok('s3_red.spa_late(uuid,text)'::regprocedure)),
+  row(true, false),
+  '9f: set_payment_account takes the account lock before it reads the account and before it writes the row; the red control (lock after the write) is refused'
+);
 
 -- ---------------------------------------------------------------------------
 -- 10. ban_user, three more refusals and one more void. FIXTURE SURGERY, DECLARED: the done jobs,
@@ -460,7 +536,12 @@ set local transaction_read_only = on;
 select tests.authenticate_as(:'ola');
 select lives_ok($$ select count(*) from public.get_my_profile() $$,
   '5a: a stable guarded reader answers an active caller in a read-only transaction');
+select tests.authenticate_as(:'bea');
+select is(pg_temp.err_of('select public.get_my_profile()'),
+  'P0001 | This account has been suspended for violating the Brazos community rules. Contact support if you think this is a mistake. | account_suspended',
+  '5b: and refuses a suspended caller there, as anywhere');
 select tests.clear_auth();
+select is(pg_temp.account_locks(:'ola'), 'ShareLock', '5c: the read-only call took the caller''s account lock, shared');
 
 select * from finish();
 rollback;
