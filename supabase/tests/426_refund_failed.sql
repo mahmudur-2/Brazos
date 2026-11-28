@@ -89,6 +89,9 @@ begin
     perform tests.authenticate_as(v_customer);
     perform public.release_job_payment(v_job);
     perform tests.clear_auth();
+    -- S6b: the customer's own approval settles the payment (no report after it); the rows here carry
+    -- a report after the approval, so they stand for the automatic approval, which does not.
+    update public.payments set release_reason = 'auto_approved' where id = v_pid;   -- SURGERY
   end if;
   if p_stage = 'released' then
     perform tests.rf_event('evt_rf_tc_' || v_pid, 'transfer.created', 1800000000, jsonb_build_object(

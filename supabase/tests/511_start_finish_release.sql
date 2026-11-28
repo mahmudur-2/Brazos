@@ -20,7 +20,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(35);
+select plan(46);
 
 select tests.create_user('s6.ada@brazos.test', 'Ada Admin')  as ada \gset
 select tests.create_user('s6.cal@brazos.test', 'Cal Client') as cal \gset
@@ -59,6 +59,8 @@ select isnt(public.auto_approval_deadline(:'jc'), null::timestamptz,
 select public.auto_release_due_payments() as released \gset
 select is((select coalesce(release_reason, 'none') from public.payments where job_id = :'ja'), 'none',
   'A3: the sweep asks for nothing on it');
+select is((select coalesce(release_reason, 'none') from public.payments where job_id = :'jc'), 'auto_approved',
+  'A3b: control: the same sweep approved the active customer''s job');
 select is((select string_agg(code || ':' || finish, ',' order by code) from public.payment_attention
             where job_id in (:'ja', :'jb')),
   'customer_suspended_held:app,customer_suspended_held:app',
@@ -89,6 +91,30 @@ insert into public.notification_outbox (recipient_id, category, type, title, bod
 values (:'cal', 'jobs', 'job_completed', 'probe', 'probe', jsonb_build_object('jobId', :'jn'), 'skipped');
 select is((select completion_told_at from public.jobs where id = :'jn'), null::timestamptz,
   'A10: a completion notice skipped for a suspended customer is not "told"');
+
+-- A decision with no report row settles the payment too; a payment refunded in full holds nothing.
+update public.profiles set banned = false where id = :'cal';                    -- SURGERY: Cal is unsuspended
+delete from public.banned_phones where banned_profile_id = :'cal';              -- SURGERY: as unban_user does
+select tests.s6_done('A refunded', :'cid', :'wes', 10) as jr \gset
+update public.payments set status = 'refunded', refunded_cents = charge_amount_cents where job_id = :'jr';    -- SURGERY
+select tests.s6_done('A part', :'cid', :'wes', 10) as jp \gset
+update public.payments set status = 'partially_refunded', refunded_cents = 2000 where job_id = :'jp';         -- SURGERY
+select tests.authenticate_as(:'cal');
+select is((public.job_payment_facts(:'ja')) ->> 'issue_reportable', 'false',
+  'A11: Brazos paid the worker with no report on the job: the customer cannot report it afterwards');
+select throws_ok(format($$ select public.open_job_dispute(%L, 'other') $$, :'ja'),
+  'P0001', 'Brazos already decided an issue on this job, so it cannot be reported again.',
+  'A12: … as open_job_dispute says');
+select throws_ok(format($$ select public.open_job_dispute(%L, 'other') $$, :'jb'),
+  'P0001', 'Brazos already decided an issue on this job, so it cannot be reported again.',
+  'A13: nor the job Brazos refunded with no report');
+select tests.authenticate_as(:'cid');
+select throws_ok(format($$ select public.open_job_dispute(%L, 'other') $$, :'jr'),
+  'P0001', 'This payment was already refunded, so an issue can no longer be reported.',
+  'A14: a payment refunded in full: no report');
+select is((public.job_payment_facts(:'jp')) ->> 'issue_reportable', 'true',
+  'A15: control: a part refund leaves the rest reportable');
+select tests.clear_auth();
 
 -- ---------------------------------------------------------------------------
 -- §C. The server keeps what the screen showed; the screen reads the server's fact.
@@ -146,7 +172,20 @@ select is((select release_requested_at from public.payments where job_id = :'jc5
 update public.app_config set value = 'true'::jsonb where key = 'paymentsEnabled';   -- SURGERY: resumed
 select tests.authenticate_as(:'cid');
 select lives_ok(format($$ select public.release_job_payment(%L) $$, :'jc5'), 'C9: resumed, the approval goes through');
-select lives_ok(format($$ select public.release_job_payment(%L) $$, :'jc5'), 'C10: a repeat still returns the row');
+select tests.clear_auth();
+update public.app_config set value = 'false'::jsonb where key = 'paymentsEnabled';   -- SURGERY: paused again
+select tests.authenticate_as(:'cid');
+select lives_ok(format($$ select public.release_job_payment(%L) $$, :'jc5'), 'C10: paused, a repeat still returns the row');
+select tests.clear_auth();
+update public.app_config set value = 'true'::jsonb where key = 'paymentsEnabled';    -- SURGERY: resumed
+
+-- The customer's own approval settles it: no report after it.
+select tests.authenticate_as(:'cid');
+select is((public.job_payment_facts(:'jc5')) ->> 'issue_reportable', 'false',
+  'C10b: the customer approved: no report is offered');
+select throws_ok(format($$ select public.open_job_dispute(%L, 'other') $$, :'jc5'),
+  'P0001', 'You approved this work, so an issue can no longer be reported.',
+  'C10c: … as open_job_dispute says');
 select tests.clear_auth();
 
 -- An issue can still be reported after an automatic approval, until the transfer starts.
@@ -176,6 +215,24 @@ select is((public.job_payment_facts(:'jc7')) ->> 'issue_reportable', 'false', 'C
 select throws_ok(format($$ select public.open_job_dispute(%L, 'other') $$, :'jc7'),
   'P0001', 'Brazos already decided an issue on this job, so it cannot be reported again.',
   'C16: … as open_job_dispute says');
+select tests.clear_auth();
+
+-- A withdrawal after the review window is final; inside it, a new report is accepted.
+-- C window was told 73 hours ago (s6_done): its window has ended.
+select tests.s6_done('C window', :'cid', :'wes', 10) as jc9 \gset
+select tests.s6_done('C open window', :'cid', :'wes', 10) as jc10 \gset
+update public.jobs set completion_told_at = now() where id = :'jc10';      -- SURGERY: told just now
+select tests.authenticate_as(:'cid');
+select (public.open_job_dispute(:'jc9', 'other')).id as d9 \gset
+select (public.withdraw_job_dispute(:'d9')).status as w9 \gset
+select throws_ok(format($$ select public.open_job_dispute(%L, 'other') $$, :'jc9'),
+  'P0001', 'The time to report an issue on this job has ended.',
+  'C16b: withdrawn after the window: no new report');
+select is((public.job_payment_facts(:'jc9')) ->> 'issue_reportable', 'false', 'C16c: … and none is offered');
+select (public.open_job_dispute(:'jc10', 'other')).id as d10 \gset
+select (public.withdraw_job_dispute(:'d10')).status as w10 \gset
+select lives_ok(format($$ select public.open_job_dispute(%L, 'other') $$, :'jc10'),
+  'C16d: control: withdrawn inside the window, a new report is accepted');
 select tests.clear_auth();
 
 -- A card dispute, open then lost; the payout after a part reversal.

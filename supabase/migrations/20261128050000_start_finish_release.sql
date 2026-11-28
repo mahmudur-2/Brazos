@@ -808,6 +808,8 @@ comment on function public.stamp_completion_told() is
 --       completed; an issue Brazos already decided; released; a transfer whose result is not
 --       recorded), the sentence or null. open_job_dispute, restated from
 --       20261128040000_admin_decision_exact.sql, reads it after its open-report return.
+--       S6b (Gemini review): also refused after a decision with no report row, a full refund, the
+--       customer's own approval, and (after a withdrawn report) once the review window has ended.
 --   C4. NEW job_payment_facts(job): for the job's two parties, facts beside the payment row that the
 --       party mask leaves out: net_transferred_cents (what the transfers left with the worker after
 --       reversals; null before any transfer), issue_reportable (the customer may report an issue now:
@@ -926,11 +928,27 @@ as $fn$
              then 'This payment was already released and can no longer be held'
            when p_payment.id is not null and public.payment_transfer_unconfirmed(p_payment)
              then 'This payment is already on its way to the worker and can no longer be held'
+           -- S6b: a decision with no report row (a suspended customer's held payment, a reversal park)
+           -- settles the payment as a decided report does. Only resolve_job_dispute writes these reasons.
+           when p_payment.release_reason = 'dispute_resolved' or p_payment.refund_reason = 'dispute_refund'
+             then 'Brazos already decided an issue on this job, so it cannot be reported again.'
+           -- S6b: refunded in full holds nothing (a part refund leaves the rest reportable).
+           when p_payment.status = 'refunded'
+             then 'This payment was already refunded, so an issue can no longer be reported.'
+           -- S6b: the customer's own approval settles it (an automatic approval does not).
+           when p_payment.release_reason = 'approved'
+             then 'You approved this work, so an issue can no longer be reported.'
+           -- S6b: after a withdrawn report, a new one only while the review window is open: no release
+           -- asked and the automatic approval deadline not passed. A withdrawal after it is final.
+           when exists (select 1 from public.job_disputes where job_id = p_job.id and status = 'withdrawn')
+                and (p_payment.release_requested_at is not null
+                     or coalesce(public.auto_approval_deadline(p_job.id) <= now(), false))
+             then 'The time to report an issue on this job has ended.'
          end
 $fn$;
 revoke all on function public.issue_report_refusal(public.jobs, public.payments) from public, anon, authenticated, service_role;
 comment on function public.issue_report_refusal(public.jobs, public.payments) is
-  'S6 (root C): why a new issue report on this job and its job payment would be refused, or null: not completed; an issue Brazos already decided (S5, P2-08); the payment released or paid out; a transfer begun whose result is not recorded. An open report is not a refusal (open_job_dispute returns it). Read by open_job_dispute and job_payment_facts. Owner only.';
+  'S6 (root C): why a new issue report on this job and its job payment would be refused, or null: not completed; an issue Brazos already decided (S5, P2-08); the payment released or paid out; a transfer begun whose result is not recorded. S6b: a decision with no report row (release_reason dispute_resolved, refund_reason dispute_refund: the decided sentence); refunded in full (''This payment was already refunded, so an issue can no longer be reported.''; a part refund is no refusal); the customer''s own approval (release_reason approved: ''You approved this work, so an issue can no longer be reported.''; an automatic approval is no refusal); after a withdrawn report, a release asked or the automatic approval deadline passed (''The time to report an issue on this job has ended.''). An open report is not a refusal (open_job_dispute returns it). Read by open_job_dispute and job_payment_facts. Owner only.';
 
 CREATE OR REPLACE FUNCTION public.open_job_dispute(p_job_id uuid, p_reason text, p_details text DEFAULT NULL::text)
  RETURNS public.job_disputes

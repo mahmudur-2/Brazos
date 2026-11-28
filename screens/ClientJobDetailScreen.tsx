@@ -1766,7 +1766,7 @@ export function ClientJobDetailScreen() {
                           : `You approved ${workerName}’s work. The payment is on its way to them and shows as released when the transfer lands.`}
                       {reviewedByMe === true ? null : ' Leave a review whenever you like.'}
                     </Text>
-                    {/* S6 (N2): until the transfer starts, the server still takes a report and holds the payout. */}
+                    {/* S6 (N2): after an automatic approval, until the transfer starts, the server still takes a report and holds the payout (S6b: not after the customer's own approval). */}
                     {canOfferIssueReport(payment, !!openDispute) ? (
                       <Button
                         title="Report an Issue"

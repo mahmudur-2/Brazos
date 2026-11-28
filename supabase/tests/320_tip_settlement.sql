@@ -387,6 +387,8 @@ insert into fx values ('j3', :'j3');
 select tests.ts_fund(:'customer', :'j3', 'evt_ts_j3_fund') as p3 \gset
 select tests.ts_work(:'worker', :'j3');
 select tests.ts_approve(:'customer', :'j3');
+-- S6b: the customer's own approval settles the payment; this row carries a report after it, so it stands for the automatic approval.
+update public.payments set release_reason = 'auto_approved' where job_id = :'j3' and kind = 'job_payment';   -- SURGERY
 select tests.authenticate_as(:'customer');
 select (public.open_job_dispute(:'j3', 'incomplete', 'B1 probe report')).id as d3 \gset
 select tests.clear_auth();

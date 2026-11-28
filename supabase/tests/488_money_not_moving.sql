@@ -152,6 +152,10 @@ select tests.mn_hire('MN-N3 release then issue', :'c1', :'w1') as j5 \gset
 select tests.mn_completed(:'j5') as p5 \gset
 select tests.authenticate_as(:'c1');
 select public.release_job_payment(:'j5');
+select tests.clear_auth();
+-- S6b: the customer's own approval settles the payment; this row carries a report after it, so it stands for the automatic approval.
+update public.payments set release_reason = 'auto_approved' where job_id = :'j5' and kind = 'job_payment';   -- SURGERY
+select tests.authenticate_as(:'c1');
 select (public.open_job_dispute(:'j5', 'damage', 'MN probe after release')).id as d5 \gset
 select tests.clear_auth();
 select is((select count(*)::integer from public.transfers_due where id = :'p5') || '/' || (select count(*)::integer from public.transfers_ready where id = :'p5'),

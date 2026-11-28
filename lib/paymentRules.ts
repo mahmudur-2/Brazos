@@ -353,15 +353,16 @@ export function cancelFeeLimitCents(preview: CustomerCancelPreview | null): numb
 
 /**
  * S6 (root C, N2): whether "Report an Issue" is offered: the server's fact (job_payment_facts
- * issue_reportable: until the transfer starts, also after an approval) when it was read; otherwise
- * the rule before it, a held payment not yet approved. Never beside an open report.
+ * issue_reportable: until the transfer starts, also after an automatic approval) when it was read;
+ * otherwise the rule before it, a held payment not yet approved. Never beside an open report, and
+ * (S6b) never beside a payment that is no longer held, whatever an older facts read said.
  */
 export function canOfferIssueReport(
   payment: (Pick<Payment, 'status'> & { release_requested_at?: string | null; issueReportable?: boolean }) | null,
   hasOpenDispute: boolean
 ): boolean {
-  if (!payment || hasOpenDispute) return false;
-  return payment.issueReportable ?? (isHeld(payment) && !isReleaseRequested(payment));
+  if (!payment || hasOpenDispute || !isHeld(payment)) return false;
+  return payment.issueReportable ?? !isReleaseRequested(payment);
 }
 
 /**

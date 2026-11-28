@@ -104,6 +104,8 @@ select is(tests.rw_noted(:'p1'), 'transfer:' || :'a1' || ':01:01:00', 'W3: a sec
 -- ---------------------------------------------------------------------------
 -- W4. The row leaves the queue and comes back: a new clock.
 -- ---------------------------------------------------------------------------
+-- S6b: the customer's own approval settles the payment; this row carries a report after it, so it stands for the automatic approval.
+update public.payments set release_reason = 'auto_approved' where job_id = :'j1' and kind = 'job_payment';   -- SURGERY
 select tests.authenticate_as(:'c1');
 select (public.open_job_dispute(:'j1', 'damage', 'RW probe report')).id as d1 \gset
 select tests.clear_auth();

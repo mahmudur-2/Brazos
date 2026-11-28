@@ -75,6 +75,10 @@ begin
     perform public.transition_job_status(v_job, 'completed', '["https://example.com/if-done.jpg"]'::jsonb);
     perform tests.authenticate_as(v_customer);
     perform public.release_job_payment(v_job);
+    perform tests.clear_auth();
+    -- S6b: the customer's own approval now settles the payment (no report after it); the rows here
+    -- carry a report after the approval, so they stand for the automatic approval, which does not.
+    update public.payments set release_reason = 'auto_approved' where job_id = v_job and kind = 'job_payment';   -- SURGERY
   end if;
   perform tests.clear_auth();
   return v_job;

@@ -274,6 +274,8 @@ insert into rowsx values ('F6 fee, the refund of the rest failed', tests.pw_pid(
 
 -- 11. A refund queued with no fee: approved, an issue, decided for the customer (Codex R7's row).
 select tests.pw_job('PW refund queued', 'approved') as j11 \gset
+-- S6b: the customer's own approval settles the payment; this row carries a report after it, so it stands for the automatic approval.
+update public.payments set release_reason = 'auto_approved' where job_id = :'j11' and kind = 'job_payment';   -- SURGERY
 select tests.authenticate_as(:'customer');
 select (public.open_job_dispute(:'j11', 'other')).status as d11 \gset
 select tests.clear_auth();

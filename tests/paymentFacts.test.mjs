@@ -69,6 +69,13 @@ test('S6 · "Report an Issue" follows the server: after an automatic approval wh
   assert.equal(canOfferIssueReport(null, false), false);
 });
 
+test('S6b · "Report an Issue" is never offered beside a payment that is no longer held, whatever an older facts read said', () => {
+  for (const status of ['released', 'paid_out', 'refunded', 'partially_refunded']) {
+    assert.equal(canOfferIssueReport({ status, release_requested_at: null, issueReportable: true }, false), false, status);
+  }
+  assert.equal(canOfferIssueReport({ status: 'held', release_requested_at: null, issueReportable: true }, false), true, 'control');
+});
+
 test('S6 · a card dispute: the held captions say the bank, never "released when the work is approved"', () => {
   const facts = { status: 'held' };
   assert.equal(paymentCaption({ ...facts, cardDispute: 'open' }, 'customer'), 'Held — your bank is reviewing this payment');
