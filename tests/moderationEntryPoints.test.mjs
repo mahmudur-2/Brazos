@@ -92,6 +92,9 @@ test('A6 · wherever a person can be reported they can be blocked, through the o
   assert.match(link, /onBlock: \(\) => void blockPerson\(user\.id, reportedId, reportedName\),/);
   assert.match(link, /onUnblock: \(\) => void unblockPerson\(user\.id, reportedId\),/);
   assert.match(link, /<PressScale[\s\S]*?dim=\{PRESS_DIM\}[\s\S]*?onPress=\{blockRow\.onPress\}[\s\S]*?\{blockRow\.label\}<\/Text>/);
+  // The Report link beside it dims through the same shared press, never a local opacity.
+  assert.match(link, /<PressScale\s+haptic=\{false\}\s+dim=\{PRESS_DIM\}\s+accessibilityRole="button"\s+accessibilityLabel=\{label\}/);
+  assert.doesNotMatch(link, /<Pressable\b|opacity: 0\.6/);
   // Its state is the chat's: the relation, read again whenever the hidden set changes.
   assert.match(link, /fetchRelation\(user\.id, reportedId\)\.then\(\(relation\) => \{\s*if \(active\) setBlocking\(relation\.blocking\);/);
 });

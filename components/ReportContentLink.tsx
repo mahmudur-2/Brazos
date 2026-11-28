@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { PressScale } from './PressScale';
 import { PRESS_DIM } from './PressScale.shared';
@@ -77,7 +77,9 @@ export function ReportContentLink({
 
   return (
     <View style={[styles.row, style]}>
-      <Pressable
+      <PressScale
+        haptic={false}
+        dim={PRESS_DIM}
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityHint={`Report or block ${reportedName}`}
@@ -86,11 +88,11 @@ export function ReportContentLink({
           setMounted(true);
           setOpen(true);
         }}
-        style={({ pressed }) => [styles.link, pressed && styles.pressed]}
+        style={styles.link}
       >
         <Ionicons name="flag-outline" size={14} color={colors.textMuted} />
         <Text style={styles.text}>{label}</Text>
-      </Pressable>
+      </PressScale>
       <PressScale
         haptic={false}
         dim={PRESS_DIM}
@@ -133,7 +135,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
       minHeight: 44,
       paddingVertical: spacing.xs,
     },
-    pressed: { opacity: 0.6 },
     text: {
       fontSize: 13,
       fontWeight: '600',
