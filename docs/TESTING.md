@@ -72,12 +72,12 @@ staging accounts (a customer and a worker, both Supabase test phone numbers; the
 Connect-onboarded once, in Stripe test mode, by the owner, and the flows never open payout setup).
 
 - Where: GitHub's macOS runner, through `.github/workflows/e2e-ios.yml`. It runs on manual dispatch
-  only (Actions → e2e iOS → Run workflow, optional `build_id`, optional `build_this_commit`).
-  It finds the latest FINISHED `e2e-test` EAS simulator build (or the `build_id`), installs it on an
+  only (Actions → e2e iOS → Run workflow, optional `build_id`).
+  It builds the `e2e-test` simulator app of the dispatched commit on the same Mac
+  (`eas build --local`: free, no metered EAS build), or downloads the EAS build named by `build_id`,
+  checks that the app holds the staging values and a Stripe test key, installs it on an
   iPhone simulator, runs Maestro 2.12.1 over `.maestro/`, and uploads a junit file, debug output
-  and a screen recording as artifacts. With `build_this_commit` ticked (off by default) it first
-  makes one `e2e-test` build of the dispatched commit and tests that one: it costs one metered EAS
-  build each time. The run summary says which build was tested and which commit it was made from.
+  and a screen recording as artifacts. The run summary says which build was tested and which commit it was made from.
   A run on a build of this commit is release evidence; a run on an older build (or one whose commit
   EAS did not report) is compatibility evidence, not release evidence. Secrets: `MAESTRO_E2E_PHONE`, `MAESTRO_E2E_OTP`,
   `MAESTRO_E2E_PHONE_2`, `MAESTRO_E2E_OTP_2` (two Supabase test phone numbers with fixed codes; no
