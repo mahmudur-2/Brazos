@@ -248,10 +248,15 @@ export function marketWallClockMs(dateKey: string, hours: number): number | null
       const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
       return asUtc - Math.floor(instant / 1000) * 1000;
     };
-    // Two passes settle the offset across a DST change.
-    let guess = wall - offsetAt(wall);
-    guess = wall - offsetAt(guess);
-    return Number.isFinite(guess) ? guess : null;
+    // S6b: as Postgres reads `timestamp AT TIME ZONE`: the zone's offsets half a day either side; a wall
+    // time one of them gives exactly is that instant, the later when both do (an hour that happens twice
+    // takes the offset after the change); one neither gives (an hour that never happens) takes the
+    // offset before the change.
+    const before = offsetAt(wall - 12 * 3_600_000);
+    const after = offsetAt(wall + 12 * 3_600_000);
+    const exact = [wall - before, wall - after].filter((instant) => wall - offsetAt(instant) === instant);
+    const instant = exact.length > 0 ? Math.max(...exact) : wall - before;
+    return Number.isFinite(instant) ? instant : null;
   } catch {
     return null;
   }

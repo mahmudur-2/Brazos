@@ -92,6 +92,21 @@ test('C9 (A4-M5b): the cancel rules mirror the one market zone; the copy fails h
   assert.equal(marketWallClockMs('2026-09-20', 0), Date.parse('2026-09-20T04:00:00Z'));
 });
 
+test('S6b: a wall time that happens twice or not at all reads as Postgres reads it (timestamp AT TIME ZONE)', async () => {
+  const { marketWallClockMs } = await import('../lib/paymentRules.ts');
+  // Probed on the local stack: '2026-11-01 01:00'::timestamp at time zone 'America/New_York' = 06:00Z
+  // (01:00 happens twice: the offset after the change) and '2027-03-14 02:00' = 07:00Z (02:00 never
+  // happens: the offset before the change).
+  assert.equal(marketWallClockMs('2026-11-01', 1), Date.parse('2026-11-01T06:00:00Z'));
+  assert.equal(marketWallClockMs('2026-11-01', 1.5), Date.parse('2026-11-01T06:30:00Z'));
+  assert.equal(marketWallClockMs('2027-03-14', 2), Date.parse('2027-03-14T07:00:00Z'));
+  // Controls: an ordinary hour on each of those days.
+  assert.equal(marketWallClockMs('2026-11-01', 3), Date.parse('2026-11-01T08:00:00Z'));
+  assert.equal(marketWallClockMs('2026-11-01', 0), Date.parse('2026-11-01T04:00:00Z'));
+  assert.equal(marketWallClockMs('2027-03-14', 3), Date.parse('2027-03-14T07:00:00Z'));
+  assert.equal(marketWallClockMs('2027-03-14', 1), Date.parse('2027-03-14T06:00:00Z'));
+});
+
 test('C9 (A4 wiring A3): Post a job dates its day chips, "Need It Today" and a resumed draft by the market day', () => {
   const post = read('screens/PostJobScreen.tsx');
   assert.match(post, /import \{ dateOfDayKey, formatDay, marketDayKey \} from '\.\.\/lib\/time';/);
