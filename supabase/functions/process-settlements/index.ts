@@ -930,7 +930,8 @@ async function runIntentCancels(run: Run): Promise<Tally> {
     }
     if (reading.event !== null && (await recordFact(run, reading.event, row.id, label))) {
       if (reading.state === 'succeeded') {
-        // Funded after the void: the fact queued the refund (refunds_due); the row left this queue.
+        // The intent took money: on a voided row the fact queued the refund (refunds_due); on an unfunded row
+        // past its time to pay (S1, stripe_truth_first) it holds the row. Either way the row left this queue.
         counts.succeeded++;
         continue;
       }

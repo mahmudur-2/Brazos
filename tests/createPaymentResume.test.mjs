@@ -326,13 +326,15 @@ for (const [kind, rpc, body] of [['job', 'begin_job_payment', { jobId: 'job-1' }
     const r = await run({
       body, answer: refuses(rpc), rows: UNFUNDED_EARLIER,
       cancel: () => Response.json({ error: { type: 'invalid_request_error', code: 'payment_intent_unexpected_state' } }, { status: 400 }),
-      earlier: intentAnswer('succeeded', 5375),
+      earlier: async () => Response.json({ ...(await intentAnswer('succeeded', 5375)().json()), latest_charge: 'ch_earlier' }),
     });
     assert.equal(r.status, 200);
     assert.deepEqual(r.json, { paymentId: 'pay-0', confirmed: true }, 'the earlier row\'s id, the saved-card path\'s answer');
     assert.equal(begins(r.calls, rpc).length, 1, 'no second begin');
     assert.deepEqual(facts(r.calls).map((f) => `${f.type} ${f.id}`), ['payment_intent.succeeded process-settlements:reread:pi_earlier:succeeded:5375']);
     assert.equal(facts(r.calls)[0].payload.data.object.amount_received, 5375, 'the amount read back rides the fact');
+    // S1 meets S2: the charge read back rides the fact too, so apply_payment_event records charge_ref (20261128010000).
+    assert.equal(facts(r.calls)[0].payload.data.object.latest_charge, 'ch_earlier', 'the charge read back rides the fact');
     assert.equal(stamps(r.calls).length, 0, 'a success is no cancel');
     assert.equal(creates(r.calls).length, 0, 'no new intent');
     assert.equal(ephemerals(r.calls).length, 0, 'no ephemeral key');
