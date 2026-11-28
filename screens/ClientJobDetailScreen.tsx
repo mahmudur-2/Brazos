@@ -143,6 +143,7 @@ import {
   textScale,
   touchSlop,
   wellStyle,
+  withAlpha,
 } from '../lib/theme';
 import { formatTimeAgo } from '../lib/time';
 import { serverNowMs } from '../lib/serverClock';
@@ -1053,7 +1054,7 @@ export function ClientJobDetailScreen() {
                   <Ionicons
                     name="time-outline"
                     size={17}
-                    color={isDark ? colors.gold : colors.emerald}
+                    color={colors.emerald}
                   />
                 </View>
                 <Text style={styles.timingText}>{arrivalWindowLabel(job)}</Text>
@@ -1065,7 +1066,7 @@ export function ClientJobDetailScreen() {
                   <Ionicons
                     name="lock-closed-outline"
                     size={17}
-                    color={isDark ? colors.gold : colors.emerald}
+                    color={colors.emerald}
                   />
                 </View>
                 <View style={styles.timingCopy}>
@@ -1185,7 +1186,7 @@ export function ClientJobDetailScreen() {
           ) : error && bids.length === 0 ? (
             <View style={styles.empty}>
               <View style={[styles.emptyIcon, isDark && styles.emptyIconDark]}>
-                <Ionicons name="cloud-offline-outline" size={32} color={isDark ? colors.gold : colors.emerald} />
+                <Ionicons name="cloud-offline-outline" size={32} color={colors.emerald} />
               </View>
               <Text style={styles.emptyTitle}>Couldn’t load bids</Text>
               <Text style={styles.emptyText} selectable>
@@ -1202,7 +1203,7 @@ export function ClientJobDetailScreen() {
           ) : pendingBids.length === 0 ? (
             <View style={styles.empty}>
               <View style={[styles.emptyIcon, isDark && styles.emptyIconDark]}>
-                <Ionicons name="people-outline" size={32} color={isDark ? colors.gold : colors.emerald} />
+                <Ionicons name="people-outline" size={32} color={colors.emerald} />
               </View>
               <Text style={styles.emptyTitle}>
                 {bids.length > 0 ? 'No active bids' : 'No bids yet'}
@@ -1324,8 +1325,8 @@ export function ClientJobDetailScreen() {
                   statusReadBanner
                 ) : cancelledPayment ? (
                   <Card palette={emeraldColors} style={[styles.paymentCard, isDark && styles.hairlineDark]}>
-                    <View style={styles.paymentShield}>
-                      <Ionicons name="shield-outline" size={22} color={colors.mark} />
+                    <View style={[styles.paymentShield, isDark && styles.paymentShieldDark]}>
+                      <Ionicons name="shield-outline" size={22} color={isDark ? colors.emerald : colors.mark} />
                     </View>
                     <Text style={[styles.eyebrow, isDark && styles.eyebrowDark]}>
                       {paymentEyebrow()}
@@ -1489,8 +1490,8 @@ export function ClientJobDetailScreen() {
               <HeldPulse paymentId={payment.id} heldAt={payment.held_at}>
               <Card palette={emeraldColors} style={[styles.paymentCard, isDark && styles.hairlineDark]}>
                 {/* Master 17 rings a shield at the payment card's right. */}
-                <View style={styles.paymentShield}>
-                  <Ionicons name="shield-outline" size={22} color={colors.mark} />
+                <View style={[styles.paymentShield, isDark && styles.paymentShieldDark]}>
+                  <Ionicons name="shield-outline" size={22} color={isDark ? colors.emerald : colors.mark} />
                 </View>
                 {/* C4: PAYMENT in every state; the caption carries "Held in protection". */}
                 <Text style={[styles.eyebrow, isDark && styles.eyebrowDark, styles.eyebrowGold]}>
@@ -1519,8 +1520,8 @@ export function ClientJobDetailScreen() {
               // window closed, and a re-read: once the row is voided a fresh
               // checkout follows. Never a payment into a lapsed row.
               <Card palette={emeraldColors} style={[styles.paymentCard, isDark && styles.hairlineDark]}>
-                <View style={styles.paymentShield}>
-                  <Ionicons name="shield-outline" size={22} color={colors.mark} />
+                <View style={[styles.paymentShield, isDark && styles.paymentShieldDark]}>
+                  <Ionicons name="shield-outline" size={22} color={isDark ? colors.emerald : colors.mark} />
                 </View>
                 <Text style={[styles.eyebrow, isDark && styles.eyebrowDark]}>{paymentEyebrow()}</Text>
                 <MoneyText
@@ -1542,8 +1543,8 @@ export function ClientJobDetailScreen() {
               </Card>
             ) : payment ? (
               <Card palette={emeraldColors} style={[styles.paymentCard, isDark && styles.hairlineDark]}>
-                <View style={styles.paymentShield}>
-                  <Ionicons name="shield-outline" size={22} color={colors.mark} />
+                <View style={[styles.paymentShield, isDark && styles.paymentShieldDark]}>
+                  <Ionicons name="shield-outline" size={22} color={isDark ? colors.emerald : colors.mark} />
                 </View>
                 <Text style={[styles.eyebrow, isDark && styles.eyebrowDark]}>
                   {paymentEyebrow()}
@@ -2033,7 +2034,7 @@ const stylesFor = themedStyles((colors: ColorPalette) => {
     borderColor: colors.border,
   },
   timingGlyphDark: {
-    borderColor: colors.gold,
+    borderColor: withAlpha(colors.emerald, 0.35),
   },
   timingCopy: {
     flex: 1,
@@ -2079,9 +2080,10 @@ const stylesFor = themedStyles((colors: ColorPalette) => {
   },
   // Masters 8 and 16 both draw the scope chip as a gold OUTLINE, not a sage
   // fill — master 16 keeps its label green, which is the tag vocabulary.
+  // Look order 1.2 (2026-11-28): in dark the outline is the mint rim, not gold.
   scopeTagDark: {
     backgroundColor: 'transparent',
-    borderColor: colors.gold,
+    borderColor: withAlpha(colors.emerald, 0.35),
   },
   scopeTagText: {
     ...typography.label,
@@ -2185,6 +2187,9 @@ const stylesFor = themedStyles((colors: ColorPalette) => {
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: colors.gold,
+  },
+  paymentShieldDark: {
+    borderColor: withAlpha(colors.emerald, 0.35),
   },
   workerRowPressed: {
     opacity: 0.72,
@@ -2300,7 +2305,7 @@ const stylesFor = themedStyles((colors: ColorPalette) => {
   },
   emptyIconDark: {
     backgroundColor: 'transparent',
-    borderColor: colors.gold,
+    borderColor: withAlpha(colors.emerald, 0.35),
   },
   emptyTitle: {
     ...typography.heading,

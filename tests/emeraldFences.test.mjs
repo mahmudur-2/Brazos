@@ -362,6 +362,23 @@ test('emerald fence: the per-category tile fill is unreachable in dark', () => {
   }
 });
 
+// LOOK ORDER 1.2 (2026-11-28): "i dont like the golden outline in pitch.. rather it be mint"
+// (the owner, C1:148). In dark the glyph rings on the customer's job page and the Earnings
+// tiles wear the secondary Button's mint rim (components/Button.tsx), and the glyph in each
+// is mint; light keeps its gold and green.
+test('emerald fence: the job page and Earnings glyph rings are the mint rim in dark', () => {
+  for (const path of ['screens/ClientJobDetailScreen.tsx', 'screens/EarningsScreen.tsx']) {
+    const flat = flatten(read(path));
+    assert.doesNotMatch(flat, /\w+Dark: \{[^}]*borderColor: colors\.gold\b/, `${path}: no Dark style holds a gold rim`);
+    assert.doesNotMatch(flat, /color=\{isDark \? colors\.gold : colors\.emerald\}/, `${path}: no gold glyph inside a ring`);
+  }
+  const client = flatten(read('screens/ClientJobDetailScreen.tsx'));
+  assert.match(client, /paymentShieldDark: \{ borderColor: withAlpha\(colors\.emerald, 0\.35\),? \}/);
+  assert.match(client, /borderWidth: 1, borderColor: colors\.gold, \}/, 'light keeps the gold shield ring');
+  const shields = [...client.matchAll(/<View style=\{\[styles\.paymentShield, isDark && styles\.paymentShieldDark\]\}> <Ionicons name="shield-outline" size=\{22\} color=\{isDark \? colors\.emerald : colors\.mark\} \/>/g)];
+  assert.equal(shields.length, 4, 'every payment shield wears the dark override and a mint glyph');
+});
+
 // ---------------------------------------------------------------------------
 // F6 — the mechanism that hides a tab item without unregistering its route.
 //
