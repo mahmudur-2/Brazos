@@ -301,9 +301,8 @@ with a fake `fetch`. The workflow only orchestrates.
 **The destructive-file gate (coordinator's point 1).** On a new project every file is waiting, and the
 scan flags files that drop tables (`20261108000000_lean_v1.sql` is one).
 
-- Applied count is 0 (first run, empty database): flagged files are listed in the dry run and do not
-  block. They can only remove what the same run creates. The owner still types the plan code.
-  Assumption: a database with no applied file holds no app table. A new project meets it.
+- Applied count is 0 (empty migration history): changed 2026-11-28 (S9). A flagged file stops the
+  run as below, because an empty history does not prove that the database holds no data.
 - Applied count is 1 or more: a flagged waiting file stops the run unless `allow_destructive` is
   ticked, as on staging, and the plan code is still needed. Recommended first: press the backup button
   (open question 10). The free plan has no backups.

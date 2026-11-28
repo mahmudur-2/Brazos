@@ -661,9 +661,8 @@ The safety checks refuse the staging ref, the retired ref, a Stripe key that doe
 is found by its URL, and each setting is read back after it is written. The server key is the
 secret key named `default` (else the legacy `service_role` key), masked before any use; it goes to
 the timers through `set_drain_secrets` on every press, and the functions get only
-`STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. The scan is `scripts/staging-scan.sh`: on a
-database with no applied migration, a flagged file is listed and allowed; after that, it needs
-`allow_destructive`. Each job ends with one PASS/FAIL table and one sentence per FAIL.
+`STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. The scan is `scripts/staging-scan.sh`: a flagged
+file needs `allow_destructive`, on a database with no applied migration too. Each job ends with one PASS/FAIL table and one sentence per FAIL.
 
 ## Legal text and the public website
 

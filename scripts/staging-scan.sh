@@ -4,11 +4,8 @@
 # for the Production button (.github/workflows/production.yml).
 #
 # THE PRODUCTION BUTTON RUNS THE SAME SCAN. It reads the same table, calls the
-# same modes and gets the same flags. One difference is decided outside this
-# file, in scripts/production-deploy.mjs: when --applied-count says the
-# production database holds no migration at all, nothing can break there, so a
-# flagged file is listed and applied anyway. Once anything is applied, a flag
-# stops production exactly as it stops staging.
+# same modes and gets the same flags, and a flag stops production exactly as it
+# stops staging (scripts/production-deploy.mjs), on an empty database too.
 #
 # WHY THIS IS A SCRIPT AND NOT INLINE YAML. The scan is proven by EXECUTING it
 # against fixture files before it ships, and a proof is only a proof if it runs
@@ -103,8 +100,8 @@ fi
 #            version this checkout has no file for). 0 means an empty database.
 #   exit 0 — counted.
 #   exit 1 — FATAL: the same unreadable-table rule as --pending-files. A table
-#            that cannot be read never answers 0, because 0 is the answer that
-#            lets a flagged file through on production.
+#            that cannot be read never answers 0: the plan shows the number to
+#            the owner and its code covers it.
 #   exit 2 — called wrongly (missing or unreadable input).
 # ---------------------------------------------------------------------------
 

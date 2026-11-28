@@ -353,12 +353,11 @@ export function planCode({ sha, files, flagged, applied }) {
 }
 
 /**
- * On an empty database nothing can break, so flagged files are listed and applied. Once anything is
- * applied, a flagged file stops the run unless allow_destructive is checked, as on staging.
+ * A flagged file stops the run unless allow_destructive is checked, as on staging, on an empty
+ * database too: an empty migration history does not prove the database holds no data.
  */
-export function destructiveVerdict({ applied, flagged, allowDestructive }) {
+export function destructiveVerdict({ flagged, allowDestructive }) {
   if (flagged.length === 0) return { ok: true, note: 'the scan flags no file to apply' };
-  if (applied === 0) return { ok: true, note: 'the database is empty, so nothing can break: the flagged files are listed and will be applied' };
   if (allowDestructive) return { ok: true, note: 'allow_destructive is checked: the flagged files will be applied' };
   return {
     ok: false,
