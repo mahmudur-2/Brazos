@@ -65,6 +65,8 @@ import {
 } from '../lib/payments';
 import {
   BOOKED_TIME_PASSED,
+  canOfferIssueReport,
+  cancelFeeLimitCents,
   customerCancelPreview,
   customerChargeCents,
   isPayoutOnItsWay,
@@ -114,7 +116,7 @@ import {
 import {
   arrivalWindowLabel,
   budgetRangeLabel,
-  cancelJob,
+  cancelJobWithinFee,
   categoryAccent,
   completionPhotosOf,
   completionVideosOf,
@@ -417,7 +419,8 @@ export function ClientJobDetailScreen() {
         destructive: true,
       });
       if (!ok) return;
-      const { error: cancelError } = await cancelJob(cancelledJobId, 'customer_cancelled');
+      // S6: the fee this confirm showed is the most the server may take (cancel_job_within_fee).
+      const { error: cancelError } = await cancelJobWithinFee(cancelledJobId, cancelFeeLimitCents(preview));
       // F13: an own mutation — the cached hub and feed are out of date.
       invalidateJobs();
       if (!screenMountedRef.current || currentJobIdRef.current !== cancelledJobId) return;
@@ -1556,6 +1559,7 @@ export function ClientJobDetailScreen() {
                   releaseRequested={releaseRequested}
                   issueOpen={!!openDispute}
                   payoutOnItsWay={isPayoutOnItsWay(payment)}
+                  cardDispute={payment.cardDispute}
                   counterpartFirstName={workerFirstName}
                 />
                 {/* A10 (2026-10-03): "on its way" says what it waits for. The transfer lands only
@@ -1687,6 +1691,23 @@ export function ClientJobDetailScreen() {
                     </Text>
 
                   </Card>
+                ) : lifecycle === 'awaiting_approval' && payment.cardDispute ? (
+                  // S6 (N3): a card dispute stops the approval (release_job_payment refuses it), so the
+                  // card says the bank's fact and offers only the report.
+                  <Card palette={emeraldColors} style={[styles.approvalCard, isDark && styles.hairlineDark]}>
+                    <Text style={styles.approvalTitle}>The Work Is Done</Text>
+                    <Text style={styles.noticeText}>
+                      {payment.cardDispute === 'open'
+                        ? 'Your bank is reviewing a dispute on this charge, so approval is unavailable until the bank decides. If something isn’t right with the work, you can still report the issue.'
+                        : 'Your bank decided a dispute on this charge and returned part of it to you. Brazos decides where the rest goes, so approval is unavailable.'}
+                    </Text>
+                    <Button
+                      title="Report an Issue"
+                      variant="secondary"
+                      palette={emeraldColors}
+                      onPress={openApproveOrDispute}
+                    />
+                  </Card>
                 ) : lifecycle === 'awaiting_approval' ? (
                   <Card palette={emeraldColors} style={[styles.approvalCard, isDark && styles.hairlineDark]}>
                     <Text style={styles.approvalTitle}>The Work Is Done — Your Call</Text>
@@ -1729,11 +1750,22 @@ export function ClientJobDetailScreen() {
                   // card beside a refund; the pinned "Leave a review" stays.
                   <Card palette={emeraldColors} style={[styles.approvalCard, isDark && styles.hairlineDark]}>
                     <Text style={styles.approvalTitle}>Work Approved — Payout on Its Way</Text>
+                    {/* S6 (decision 4): an automatic approval is never "You approved". */}
                     <Text style={styles.noticeText}>
-                      You approved {workerName}’s work. The payment is on its
-                      way to them and shows as released when the transfer
-                      lands.{reviewedByMe === true ? null : ' Leave a review whenever you like.'}
+                      {payment.release_reason === 'auto_approved'
+                        ? 'Approved automatically with no issue reported. The payment is on its way to the worker and shows as released when the transfer lands.'
+                        : `You approved ${workerName}’s work. The payment is on its way to them and shows as released when the transfer lands.`}
+                      {reviewedByMe === true ? null : ' Leave a review whenever you like.'}
                     </Text>
+                    {/* S6 (N2): until the transfer starts, the server still takes a report and holds the payout. */}
+                    {canOfferIssueReport(payment, !!openDispute) ? (
+                      <Button
+                        title="Report an Issue"
+                        variant="secondary"
+                        palette={emeraldColors}
+                        onPress={openApproveOrDispute}
+                      />
+                    ) : null}
                   </Card>
                 ) : null
               ) : // An authorized row landed in the funding card above; any other

@@ -342,6 +342,29 @@ export function customerCancelPreview({
 }
 
 /**
+ * S6 (root C): the most the customer's confirm agreed to leave as a fee, sent with the cancel
+ * (cancel_job_within_fee refuses a higher one): none when it said free or nothing charged, the
+ * figure it named, and no limit (null) when it named no figure.
+ */
+export function cancelFeeLimitCents(preview: CustomerCancelPreview | null): number | null {
+  if (!preview) return null;
+  return preview.kind === 'fee' ? preview.feeCents : 0;
+}
+
+/**
+ * S6 (root C, N2): whether "Report an Issue" is offered: the server's fact (job_payment_facts
+ * issue_reportable: until the transfer starts, also after an approval) when it was read; otherwise
+ * the rule before it, a held payment not yet approved. Never beside an open report.
+ */
+export function canOfferIssueReport(
+  payment: (Pick<Payment, 'status'> & { release_requested_at?: string | null; issueReportable?: boolean }) | null,
+  hasOpenDispute: boolean
+): boolean {
+  if (!payment || hasOpenDispute) return false;
+  return payment.issueReportable ?? (isHeld(payment) && !isReleaseRequested(payment));
+}
+
+/**
  * Whether cancel_job('customer_no_show') will be accepted: the job is still
  * assigned, the worker marked arrival, it is a scheduled job, and the arrival
  * window (scheduled_date + arrival_end_hour, 24 when open-ended) has passed.

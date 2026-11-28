@@ -505,7 +505,8 @@ test('[static] a held row with release_requested_at cannot bounce between Review
   // D15: both read the kill switch on focus; approve hides its release CTA.
   assert.match(approve, /fetchRemoteConfig\(\)\.then\(\(config\) => \{\s*if \(active\) setPaymentsEnabled\(config\.paymentsEnabled\);/);
   assert.match(review, /fetchRemoteConfig\(\)\.then\(\(config\) => \{\s*if \(active\) setPaymentsEnabled\(config\.paymentsEnabled\);/);
-  assert.match(approve, /const releaseAllowed = paymentsMode !== 'disabled' && paymentsEnabled;/);
+  // S6 (N3): and to a card dispute on the held payment (release_job_payment refuses it).
+  assert.match(approve, /const releaseAllowed = paymentsMode !== 'disabled' && paymentsEnabled && !disputeHold;/);
   // Codex R12: a payment with a recorded refund failure reads the owner's shorter label (tests/payoutPromise.test.mjs).
   assert.match(approve, /held\s*\?\s*releaseAllowed\s*\?\s*isRefundFailureRecorded\(payment\) \? 'Approve the Work' : `Approve & Release/);
   // D3 (R6c): stripe mode shows the CARD tip controls behind the kill switch

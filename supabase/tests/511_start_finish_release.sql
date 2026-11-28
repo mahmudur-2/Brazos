@@ -4,6 +4,9 @@
 --   §A root A: a customer suspended before approving: no automatic release, a line on the owner's
 --      list that an admin decides in the app (pay the worker or refund the customer); a notice
 --      skipped for a suspended customer is not "told".
+--   §C root C: the cancel keeps the fee the confirm showed; no approval while payments are paused; the
+--      facts beside the payment row (an issue can still be reported, a card dispute, the net payout),
+--      each as the server holds it.
 --
 -- THE CAST: Ada (active admin), Cal and Cid (customers; Cal is suspended), Wes (worker), and the
 -- runner (RLS bypassed): fixtures and the ground truth. Everything rolls back.
@@ -16,7 +19,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(10);
+select plan(32);
 
 select tests.create_user('s6.ada@brazos.test', 'Ada Admin')  as ada \gset
 select tests.create_user('s6.cal@brazos.test', 'Cal Client') as cal \gset
@@ -85,6 +88,118 @@ insert into public.notification_outbox (recipient_id, category, type, title, bod
 values (:'cal', 'jobs', 'job_completed', 'probe', 'probe', jsonb_build_object('jobId', :'jn'), 'skipped');
 select is((select completion_told_at from public.jobs where id = :'jn'), null::timestamptz,
   'A10: a completion notice skipped for a suspended customer is not "told"');
+
+-- ---------------------------------------------------------------------------
+-- §C. The server keeps what the screen showed; the screen reads the server's fact.
+-- ---------------------------------------------------------------------------
+-- A hired job with no date and its held card payment, in the status asked.
+create or replace function tests.s6_hired(p_name text, p_client uuid, p_worker uuid, p_status text)
+returns uuid language plpgsql as $$
+declare
+  v_job uuid;
+begin
+  insert into public.jobs (client_id, title, assigned_worker_id, status)                               -- SURGERY
+  values (p_client, 'S6 ' || p_name, p_worker, p_status::public.job_status)
+  returning id into v_job;
+  insert into public.payments (job_id, payer_id, payee_id, amount_cents, platform_fee_cents, customer_fee_cents,
+                               provider, provider_ref, status, held_at)                                  -- SURGERY
+  values (v_job, p_client, p_worker, 8000, 800, 600, 'stripe', 'pi_s6_' || replace(lower(p_name), ' ', '_'), 'held', now());
+  return v_job;
+end $$;
+
+-- The worker started while the customer's confirm said "free" (an undated job is free until it starts).
+select tests.s6_hired('C started', :'cid', :'wes', 'in_progress') as jc1 \gset
+select tests.s6_hired('C limit', :'cid', :'wes', 'in_progress') as jc2 \gset
+select tests.s6_hired('C nolimit', :'cid', :'wes', 'in_progress') as jc3 \gset
+select tests.s6_hired('C free', :'cid', :'wes', 'assigned') as jc4 \gset
+select public.cancellation_fee_cents(:'jc2', 8000) as fee \gset
+select tests.authenticate_as(:'cid');
+select throws_ok(format($$ select public.cancel_job_within_fee(%L, 0) $$, :'jc1'),
+  'P0001', 'The cancellation fee changed since you opened this. Check the new amount and confirm again.',
+  'C1: a fee above the one the confirm showed is refused');
+select lives_ok(format($$ select public.cancel_job_within_fee(%L, %s) $$, :'jc2', :'fee'),
+  'C2: the fee the confirm showed is accepted');
+select lives_ok(format($$ select public.cancel_job_within_fee(%L, null) $$, :'jc3'),
+  'C3: a confirm that named no figure sends no limit');
+select lives_ok(format($$ select public.cancel_job_within_fee(%L, 0) $$, :'jc4'),
+  'C4: a free cancel with limit 0');
+select tests.clear_auth();
+select is((select j.status::text || ':' || coalesce(p.refund_cents, 0)::text || ':' || coalesce(p.release_reason, 'none')
+             from public.jobs j join public.payments p on p.job_id = j.id where j.id = :'jc1'),
+  'in_progress:0:none', 'C5: the refused cancel left the job and its payment as they were');
+select is((select string_agg(j.title || ':' || j.status::text || ':' || coalesce(p.transfer_cents, 0)::text, ',' order by j.title)
+             from public.jobs j join public.payments p on p.job_id = j.id where j.id in (:'jc2', :'jc3', :'jc4')),
+  format('S6 C free:cancelled:0,S6 C limit:cancelled:%s,S6 C nolimit:cancelled:%s', :'fee', :'fee'),
+  'C6: the accepted cancels took the fee the server decides (none on the free one)');
+
+-- No approval while payments are paused.
+select tests.s6_done('C paused', :'cid', :'wes', 10) as jc5 \gset
+update public.app_config set value = 'false'::jsonb where key = 'paymentsEnabled';   -- SURGERY: the owner pauses payments
+select tests.authenticate_as(:'cid');
+select throws_ok(format($$ select public.release_job_payment(%L) $$, :'jc5'),
+  'P0001', 'Payments are paused right now. Please try again shortly.',
+  'C7: the customer cannot approve while payments are paused');
+select tests.clear_auth();
+select is((select release_requested_at from public.payments where job_id = :'jc5'), null::timestamptz,
+  'C8: … and nothing was asked');
+update public.app_config set value = 'true'::jsonb where key = 'paymentsEnabled';   -- SURGERY: resumed
+select tests.authenticate_as(:'cid');
+select lives_ok(format($$ select public.release_job_payment(%L) $$, :'jc5'), 'C9: resumed, the approval goes through');
+select lives_ok(format($$ select public.release_job_payment(%L) $$, :'jc5'), 'C10: a repeat still returns the row');
+select tests.clear_auth();
+
+-- An issue can still be reported after an automatic approval, until the transfer starts.
+select tests.s6_done('C auto', :'cid', :'wes', 10) as jc6 \gset
+update public.payments set release_requested_at = now(), release_reason = 'auto_approved', transfer_cents = 7200
+ where job_id = :'jc6';   -- SURGERY: the automatic approval asked for the payout
+select tests.authenticate_as(:'cid');
+select is((public.job_payment_facts(:'jc6')) ->> 'issue_reportable', 'true',
+  'C11: approved automatically, no transfer begun: the customer can still report an issue');
+select tests.authenticate_as(:'wes');
+select is((public.job_payment_facts(:'jc6')) ->> 'issue_reportable', 'false', 'C12: the worker cannot report one');
+select tests.clear_auth();
+update public.payments set transfer_sent_attempt = transfer_attempts where job_id = :'jc6';   -- SURGERY: the drain began the send
+select tests.authenticate_as(:'cid');
+select is((public.job_payment_facts(:'jc6')) ->> 'issue_reportable', 'false', 'C13: a transfer begun: no longer');
+select throws_ok(format($$ select public.open_job_dispute(%L, 'other') $$, :'jc6'),
+  'P0001', 'This payment is already on its way to the worker and can no longer be held',
+  'C14: … as open_job_dispute says');
+select tests.clear_auth();
+
+-- A job whose issue Brazos decided.
+select tests.s6_done('C decided', :'cid', :'wes', 10) as jc7 \gset
+insert into public.job_disputes (job_id, payment_id, opened_by, reason, status, resolved_at)                 -- SURGERY
+values (:'jc7', (select id from public.payments where job_id = :'jc7'), :'cid', 'other', 'resolved', now());
+select tests.authenticate_as(:'cid');
+select is((public.job_payment_facts(:'jc7')) ->> 'issue_reportable', 'false', 'C15: an issue Brazos decided: none again');
+select throws_ok(format($$ select public.open_job_dispute(%L, 'other') $$, :'jc7'),
+  'P0001', 'Brazos already decided an issue on this job, so it cannot be reported again.',
+  'C16: … as open_job_dispute says');
+select tests.clear_auth();
+
+-- A card dispute, open then lost; the payout after a part reversal.
+select tests.s6_done('C card', :'cid', :'wes', 10) as jc8 \gset
+insert into public.payment_disputes (dispute_ref, payment_id, amount_cents, status)                          -- SURGERY
+values ('dp_s6_c8', (select id from public.payments where job_id = :'jc8'), 3000, 'needs_response');
+select tests.authenticate_as(:'cid');
+select is((public.job_payment_facts(:'jc8')) ->> 'card_dispute', 'open', 'C17: a card dispute the bank has not closed');
+select tests.clear_auth();
+update public.payment_disputes set status = 'lost', closed_at = now() where dispute_ref = 'dp_s6_c8';        -- SURGERY
+select tests.authenticate_as(:'wes');
+select is((public.job_payment_facts(:'jc8')) ->> 'card_dispute', 'lost', 'C18: lost, for either party');
+select is((public.job_payment_facts(:'jc8')) ->> 'net_transferred_cents', null, 'C19: no transfer yet: no net');
+select tests.clear_auth();
+insert into public.payment_transfers (transfer_ref, payment_id, amount_cents, reversed_cents)                -- SURGERY
+values ('tr_s6_c8', (select id from public.payments where job_id = :'jc8'), 7200, 2000);
+select tests.authenticate_as(:'wes');
+select is((public.job_payment_facts(:'jc8')) ->> 'net_transferred_cents', '5200', 'C20: the payout less what was taken back');
+select tests.authenticate_as(:'ada');
+select throws_ok(format($$ select public.job_payment_facts(%L) $$, :'jc8'), 'P0001', 'Job not found',
+  'C21: nobody else reads them');
+select tests.authenticate_anon();
+select throws_ok(format($$ select public.job_payment_facts(%L) $$, :'jc8'), '42501', 'permission denied for function job_payment_facts',
+  'C22: not without signing in');
+select tests.clear_auth();
 
 select * from finish();
 rollback;

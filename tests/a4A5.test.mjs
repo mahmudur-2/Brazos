@@ -111,7 +111,8 @@ test('A5 G1b-2 · [executed] a review already left is not offered again: the but
   assert.equal(myJobsNextAction({ perspective: 'customer', state: 'completed', releaseDeadline: null, reviewedByMe: true }), 'Closed');
   assert.equal(myJobsNextAction({ perspective: 'customer', state: 'completed', releaseDeadline: null, reviewedByMe: false }), 'Leave a review');
   // The approved-and-on-its-way card drops its review invitation once one is left.
-  assert.match(code(detail), /lands\.\{reviewedByMe === true \? null : ' Leave a review whenever you like\.'\} <\/Text>/);
+  // S6 (decision 4): the approval's words follow release_reason; the review line follows them.
+  assert.match(code(detail), /shows as released when the transfer lands\.`\} \{reviewedByMe === true \? null : ' Leave a review whenever you like\.'\} <\/Text>/);
 });
 
 test('A5 G1b-2 · [static] the review fact is the hub’s own read, per job, on each focus while the job is completed', () => {

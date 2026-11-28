@@ -651,6 +651,21 @@ export async function cancelJob(jobId: string, reason: CancelJobReason) {
   return { data: data ? mapJobRow(data) : null, error: null };
 }
 
+/**
+ * S6 (root C): the customer's cancel with the most fee its confirm showed (lib/paymentRules.ts
+ * cancelFeeLimitCents; null = it named no figure). cancel_job_within_fee decides as cancel_job does
+ * and refuses, undoing everything, when the fee rose since: the refusal's sentence comes back here.
+ */
+export async function cancelJobWithinFee(jobId: string, maxFeeCents: number | null) {
+  const { data, error } = await supabase
+    .rpc('cancel_job_within_fee', { p_job_id: jobId, p_max_fee_cents: maxFeeCents })
+    .single();
+  if (error) {
+    return { data: null, error: { message: userMessage(error, 'The job could not be cancelled. Please try again.') } };
+  }
+  return { data: data ? mapJobRow(data) : null, error: null };
+}
+
 export type JobPrivateLocation = {
   /** Nullable since phase49: a typed address has no GPS fix. Paired — lat and
    *  lng are always both set or both null. */

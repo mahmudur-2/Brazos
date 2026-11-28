@@ -647,6 +647,12 @@ export function WorkerJobScreen() {
     !isRefundQueued(payment) &&
     (payment.transfer_cents ?? 0) === 0 &&
     !isReleaseRequested(payment);
+  // S6 (N1): a released payout of which part or all was taken back: the worker's figure is what stayed
+  // (job_payment_facts net_transferred_cents), and the caption says it was taken back.
+  const netKept =
+    !!payment && isReleased(payment) && payment.netTransferredCents != null && payment.netTransferredCents < workerTakeCents(payment)
+      ? payment.netTransferredCents
+      : null;
 
   const paymentCard =
     isWorker && payment && job ? (
@@ -688,8 +694,10 @@ export function WorkerJobScreen() {
           ) : null
         ) : (
           <MoneyText
-            cents={workerReceivesCents({ ...payment, job_status: job.status }, workerTakeCents)}
+            cents={netKept ?? workerReceivesCents({ ...payment, job_status: job.status }, workerTakeCents)}
             state={payment.status}
+            payoutTakenBack={netKept == null ? null : netKept === 0 ? 'all' : 'part'}
+            cardDispute={payment.cardDispute}
             releaseRequested={isReleaseRequested(payment)}
             issueOpen={issueOpen}
             waitingOnPayoutSetup={waitingOnSetup}

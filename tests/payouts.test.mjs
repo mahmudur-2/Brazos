@@ -145,9 +145,10 @@ test('3 · the cheap read: my_payouts_status() on the provider boundary, validat
     error: { message: PAYOUTS_STATUS_UNREADABLE },
   });
   // And the module this file executes keeps its contract: its RPCs are an allow-list, so no call that
-  // moves money can be added (Codex R8-A1: my_payouts_on_their_way reads ids and moves nothing).
+  // moves money can be added (Codex R8-A1: my_payouts_on_their_way reads ids and moves nothing; S6:
+  // job_payment_facts reads the facts beside the payment row and moves nothing).
   const rpcs = [...js.matchAll(/\.rpc\(['"]([^'"]+)['"]/g)].map((m) => m[1]).sort();
-  assert.deepEqual(rpcs, ['job_payment_state', 'my_payouts_on_their_way', 'quote_job_price']);
+  assert.deepEqual(rpcs, ['job_payment_facts', 'job_payment_state', 'my_payouts_on_their_way', 'quote_job_price']);
 });
 
 test('4 · the connect responses are validated field by field — a guessed link or an unknown state is an error', () => {

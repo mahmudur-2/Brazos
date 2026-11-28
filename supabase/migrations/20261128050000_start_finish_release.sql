@@ -793,4 +793,262 @@ revoke all on function public.stamp_completion_told() from public, anon, authent
 comment on function public.stamp_completion_told() is
   'Trigger on notification_outbox: when the customer''s job_completed notice reaches sent, skipped or failed, writes jobs.completion_told_at = now() once. No caller grant. S6 (20261128050000): not for a recipient who is not active (a suspended or deleted customer is told nothing).';
 
+
+-- ===========================================================================
+-- ROOT C. THE SERVER KEEPS WHAT THE SCREEN SHOWED, AND THE SCREEN SHOWS THE SERVER'S FACT.
+--   C1. NEW cancel_job_within_fee(job, max fee): the customer's cancel with the fee the confirm showed.
+--       cancel_job_core decides as before (customer_cancelled, the caller as actor); when the fee it
+--       wrote for the worker is above p_max_fee_cents, the whole cancel is undone and refused, hint
+--       cancel_fee_changed: 'The cancellation fee changed since you opened this. Check the new amount
+--       and confirm again.' A null limit is no limit (a confirm that named no figure). cancel_job keeps
+--       its signature and behaviour for installed builds.
+--   C2. release_job_payment(job), restated from 20261116400500_active_account_rule.sql: refused while
+--       payments are paused, after the repeat return (P8-06).
+--   C3. NEW issue_report_refusal(jobs, payments): open_job_dispute's refusals in one place (not
+--       completed; an issue Brazos already decided; released; a transfer whose result is not
+--       recorded), the sentence or null. open_job_dispute, restated from
+--       20261128040000_admin_decision_exact.sql, reads it after its open-report return.
+--   C4. NEW job_payment_facts(job): for the job's two parties, facts beside the payment row that the
+--       party mask leaves out: net_transferred_cents (what the transfers left with the worker after
+--       reversals; null before any transfer), issue_reportable (the customer may report an issue now:
+--       issue_report_refusal is null), card_dispute ('open' while a card dispute is not closed, else
+--       'lost' when one was lost, else null). No payments column, no payment_for_party change.
+-- ===========================================================================
+
+-- ---------------------------------------------------------------------------
+-- C1. The customer's cancel with the fee the confirm showed.
+-- ---------------------------------------------------------------------------
+create or replace function public.cancel_job_within_fee(p_job_id uuid, p_max_fee_cents integer)
+returns public.jobs
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_job public.jobs;
+  v_fee integer;
+begin
+  perform public.require_active_caller();
+  if auth.uid() is null or not public.is_active_user() then raise exception 'Active authentication required'; end if;
+  v_job := public.cancel_job_core(p_job_id, 'customer_cancelled', auth.uid());
+  -- The fee cancel_job_core directed to the worker in this call (its late branch), else none.
+  select case when p.release_reason = 'cancellation_fee' then coalesce(p.transfer_cents, 0) else 0 end
+    into v_fee
+    from public.payments p
+   where p.job_id = p_job_id and p.kind = 'job_payment' and p.status not in ('failed', 'voided');
+  if p_max_fee_cents is not null and coalesce(v_fee, 0) > p_max_fee_cents then
+    raise exception using
+      message = 'The cancellation fee changed since you opened this. Check the new amount and confirm again.',
+      hint = 'cancel_fee_changed';
+  end if;
+  return v_job;
+end $function$;
+revoke all on function public.cancel_job_within_fee(uuid, integer) from public, anon, authenticated, service_role;
+grant execute on function public.cancel_job_within_fee(uuid, integer) to authenticated;
+comment on function public.cancel_job_within_fee(uuid, integer) is
+  'S6 (root C, P6b-02, P8-03): the customer''s cancel (cancel_job_core customer_cancelled, the signed-in caller as actor; require_active_caller first) with the fee the confirm showed. When the fee written for the worker (release_reason cancellation_fee, transfer_cents) is above p_max_fee_cents, everything is undone and refused, hint cancel_fee_changed: ''The cancellation fee changed since you opened this. Check the new amount and confirm again.'' A null limit is no limit. cancel_job(uuid,text) is unchanged for installed builds.';
+
+-- ---------------------------------------------------------------------------
+-- C2. No approval while payments are paused.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.release_job_payment(p_job_id uuid)
+ RETURNS public.payments
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_actor uuid := auth.uid();
+  v_job public.jobs;
+  v_payment public.payments;
+begin
+  perform public.require_active_caller();
+  if v_actor is null or not public.is_active_user() then raise exception 'Active authentication required'; end if;
+  select * into v_job from public.jobs where id = p_job_id for update;
+  if not found or v_job.client_id <> v_actor then raise exception 'Job not found'; end if;
+  select * into v_payment from public.payments
+   where job_id = p_job_id and kind = 'job_payment' and status not in ('failed', 'voided') for update;
+  if not found then raise exception 'This job has no payment to release'; end if;
+  -- Idempotent return, not a refusal: a release already requested (or already
+  -- landed) returns the row with release_requested_at UNCHANGED. This is also
+  -- what keeps a reversal-parked row exactly where it is.
+  if v_payment.status in ('released', 'paid_out') or v_payment.release_requested_at is not null then return public.payment_for_party(v_payment); end if;
+  -- S6 (root C, P8-06): the owner's payments pause, as begin_job_payment reads it (D12): the screen
+  -- offers no approval while payments are paused, and the server keeps that.
+  if not coalesce((select c.value = 'true'::jsonb from public.app_config c where c.key = 'paymentsEnabled'), true) then
+    raise exception 'Payments are paused right now. Please try again shortly.';
+  end if;
+  if v_job.status <> 'completed' then raise exception 'Funds release only after the job is completed'; end if;
+  if exists (select 1 from public.job_disputes d where d.job_id = p_job_id and d.status = 'open') then
+    raise exception 'An open issue report is holding this payment';
+  end if;
+  if v_payment.chargeback_at is not null then
+    raise exception 'This payment is under review by the card issuer and cannot be released';
+  end if;
+  -- D6: a row already directed to a refund, or parked after a reversal, is skipped.
+  if coalesce(v_payment.refund_cents, 0) > 0 or v_payment.transfer_reversed_at is not null then
+    raise exception 'This payment is being refunded and cannot be released';
+  end if;
+  if v_payment.status <> 'held' then raise exception 'This payment is not held (%)', v_payment.status; end if;
+
+  update public.payments
+     set release_requested_at = now(),
+         release_reason = 'approved',
+         transfer_cents = amount_cents - platform_fee_cents,
+         updated_at = now()
+   where id = v_payment.id returning * into v_payment;
+  return public.payment_for_party(v_payment);
+end $function$;
+
+revoke all on function public.release_job_payment(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.release_job_payment(uuid) to authenticated;
+
+comment on function public.release_job_payment(uuid) is
+  'The customer approves the finished work. Guards: completed, no open issue report, no card dispute, not being refunded, held. Sets release_requested_at + transfer_cents (R5 transfers exactly that). A repeated call returns the row unchanged. S6 (20261128050000): refused while payments are paused (app_config paymentsEnabled, as begin_job_payment reads it): ''Payments are paused right now. Please try again shortly.'' A repeated call still returns the row.';
+
+-- ---------------------------------------------------------------------------
+-- C3. open_job_dispute's refusals in one place.
+-- ---------------------------------------------------------------------------
+create or replace function public.issue_report_refusal(p_job public.jobs, p_payment public.payments)
+returns text
+language sql
+stable
+set search_path = public, pg_temp
+as $fn$
+  select case
+           when p_job.status is distinct from 'completed'
+             then 'An issue can be reported once the work is submitted as complete'
+           -- S5 (P2-08): Terms section 4: Brazos's decision settles the held payment.
+           when exists (select 1 from public.job_disputes where job_id = p_job.id and status = 'resolved')
+             then 'Brazos already decided an issue on this job, so it cannot be reported again.'
+           -- The freeze only means something while the money is still holdable.
+           when p_payment.status in ('released', 'paid_out')
+             then 'This payment was already released and can no longer be held'
+           when p_payment.id is not null and public.payment_transfer_unconfirmed(p_payment)
+             then 'This payment is already on its way to the worker and can no longer be held'
+         end
+$fn$;
+revoke all on function public.issue_report_refusal(public.jobs, public.payments) from public, anon, authenticated, service_role;
+comment on function public.issue_report_refusal(public.jobs, public.payments) is
+  'S6 (root C): why a new issue report on this job and its job payment would be refused, or null: not completed; an issue Brazos already decided (S5, P2-08); the payment released or paid out; a transfer begun whose result is not recorded. An open report is not a refusal (open_job_dispute returns it). Read by open_job_dispute and job_payment_facts. Owner only.';
+
+CREATE OR REPLACE FUNCTION public.open_job_dispute(p_job_id uuid, p_reason text, p_details text DEFAULT NULL::text)
+ RETURNS public.job_disputes
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_actor uuid := auth.uid();
+  v_job public.jobs;
+  v_payment public.payments;
+  v_dispute public.job_disputes;
+  v_refusal text;
+begin
+  perform public.require_active_caller();
+  if v_actor is null or not public.is_active_user() then
+    raise exception 'Active authentication required';
+  end if;
+  if p_reason is null or p_reason not in
+     ('not_as_described', 'incomplete', 'damage', 'no_show', 'other') then
+    raise exception 'Unknown issue reason';
+  end if;
+  if p_details is not null and length(p_details) > 2000 then
+    raise exception 'Issue details are limited to 2000 characters';
+  end if;
+
+  select * into v_job from public.jobs where id = p_job_id for update;
+  if not found or v_job.client_id <> v_actor then
+    raise exception 'Job not found';
+  end if;
+  if v_job.status <> 'completed' then
+    raise exception 'An issue can be reported once the work is submitted as complete';
+  end if;
+
+  -- Idempotent-ish: an already-open report is returned rather than doubled.
+  select * into v_dispute
+  from public.job_disputes
+  where job_id = p_job_id and status = 'open';
+  if found then
+    return v_dispute;
+  end if;
+
+  select * into v_payment
+  from public.payments
+  where job_id = p_job_id and kind = 'job_payment'
+    and status not in ('failed', 'voided')
+  for update;
+  -- S6 (root C): the refusals live in issue_report_refusal (a decided issue, released, a transfer
+  -- whose result is not recorded), which job_payment_facts reads too.
+  v_refusal := public.issue_report_refusal(v_job, v_payment);
+  if v_refusal is not null then
+    raise exception '%', v_refusal;
+  end if;
+
+  insert into public.job_disputes (job_id, payment_id, opened_by, reason, details)
+  values (p_job_id, v_payment.id, v_actor, p_reason::public.dispute_reason, p_details)
+  returning * into v_dispute;
+
+  return v_dispute;
+exception
+  when unique_violation then
+    select * into v_dispute
+    from public.job_disputes
+    where job_id = p_job_id and status = 'open';
+    return v_dispute;
+end;
+$function$;
+
+revoke all on function public.open_job_dispute(uuid,text,text) from public, anon, authenticated, service_role;
+grant execute on function public.open_job_dispute(uuid,text,text) to authenticated;
+
+comment on function public.open_job_dispute(uuid,text,text) is
+  'The customer reports an issue on a completed job, freezing release (manual and auto) while it stays open. One open report per job; a second call returns the existing one. Refused once the payment has released, and (S5, P2-08: Terms section 4, the decision settles the held payment) once Brazos decided an issue on the job: ''Brazos already decided an issue on this job, so it cannot be reported again.'' A withdrawn report is no decision. S6 (20261128050000): the refusals after the open-report return are issue_report_refusal(jobs, payments), shared with job_payment_facts.';
+
+-- ---------------------------------------------------------------------------
+-- C4. The facts beside the payment row.
+-- ---------------------------------------------------------------------------
+create or replace function public.job_payment_facts(p_job_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_actor uuid := auth.uid();
+  v_job public.jobs;
+  v_payment public.payments;
+begin
+  perform public.require_active_caller();
+  if v_actor is null or not public.is_active_user() then
+    raise exception 'Active authentication required';
+  end if;
+  select * into v_job from public.jobs where id = p_job_id;
+  if not found or (v_job.client_id <> v_actor and v_job.assigned_worker_id is distinct from v_actor) then
+    raise exception 'Job not found';
+  end if;
+  select * into v_payment from public.payments
+   where job_id = p_job_id and kind = 'job_payment' and status not in ('failed', 'voided');
+  if not found then
+    return null;
+  end if;
+  return jsonb_build_object(
+    'payment_id', v_payment.id,
+    'net_transferred_cents', (select sum(t.amount_cents - t.reversed_cents)::integer
+                                from public.payment_transfers t where t.payment_id = v_payment.id),
+    'issue_reportable', v_actor = v_job.client_id and public.issue_report_refusal(v_job, v_payment) is null,
+    'card_dispute', case
+                      when exists (select 1 from public.payment_disputes d
+                                    where d.payment_id = v_payment.id and d.closed_at is null) then 'open'
+                      when exists (select 1 from public.payment_disputes d
+                                    where d.payment_id = v_payment.id and d.status = 'lost') then 'lost'
+                    end
+  );
+end $function$;
+revoke all on function public.job_payment_facts(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.job_payment_facts(uuid) to authenticated;
+comment on function public.job_payment_facts(uuid) is
+  'S6 (root C, N1-N3): for the job''s customer or hired worker (require_active_caller first; ''Job not found'' for anyone else), the facts beside its active job payment that payment_for_party leaves out, or null when it has none: payment_id; net_transferred_cents (the transfers less what was reversed, from payment_transfers; null before any transfer); issue_reportable (the caller is the customer and issue_report_refusal is null: a report would be accepted now); card_dispute (''open'' while a card dispute is not closed, else ''lost'' when one was lost, else null). Read-only; no payments column is added.';
+
 commit;

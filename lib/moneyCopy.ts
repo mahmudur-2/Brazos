@@ -77,6 +77,10 @@ export type PaymentCaptionFacts = {
   refundArranged?: boolean;
   /** The row is a tip, not the job's payment. */
   tip?: boolean;
+  /** S6 (N3): a card dispute on this payment, open or lost (job_payment_facts card_dispute). */
+  cardDispute?: 'open' | 'lost' | null;
+  /** S6 (N1): of the worker's payout, part or all was taken back (job_payment_facts net_transferred_cents). */
+  payoutTakenBack?: 'part' | 'all' | null;
   /** The other person's first name, when the screen has it. */
   counterpartFirstName?: string | null;
 };
@@ -111,6 +115,12 @@ export function paymentCaption(facts: PaymentCaptionFacts, viewer: MoneyViewer):
     case 'authorized':
       return customer ? 'Card authorized — not charged yet' : 'Waiting on the customer’s payment';
     case 'held':
+      // S6 (N3): a card dispute stops the payout and any refund until the bank and Brazos decide, so
+      // no protection, refund or approval sentence below is true of that row.
+      if (facts.cardDispute === 'open') return customer ? 'Held — your bank is reviewing this payment' : 'Held — Brazos is reviewing this payment';
+      if (facts.cardDispute === 'lost') {
+        return customer ? 'Held — your bank returned part of this charge; Brazos decides the rest' : 'Held — Brazos is reviewing this payment';
+      }
       // The cancellation shape first: a refund queued on a held row is money
       // going home, never protection and never an approval — the late-cancel
       // fee sets release_requested_at too, which is why this is checked first.
@@ -139,9 +149,12 @@ export function paymentCaption(facts: PaymentCaptionFacts, viewer: MoneyViewer):
         ? `${HELD_IN_PROTECTION} — released when you approve`
         : `${HELD_IN_PROTECTION} — yours when the customer approves`;
     case 'released':
-      return customer ? 'Paid' : 'You received';
     case 'paid_out':
-      return customer ? 'Paid' : 'Paid out';
+      // S6 (N1): the worker reads what stayed with them.
+      if (!customer && facts.payoutTakenBack === 'all') return 'This payout was taken back';
+      if (!customer && facts.payoutTakenBack === 'part') return 'Part of this payout was taken back';
+      if (customer) return 'Paid';
+      return facts.status === 'released' ? 'You received' : 'Paid out';
     case 'failed':
       return customer ? 'Payment didn’t go through — nothing was charged' : 'The customer’s payment didn’t go through';
     case 'voided':

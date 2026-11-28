@@ -33,6 +33,7 @@ import {
   type Payment,
 } from '../lib/payments';
 import {
+  canOfferIssueReport,
   customerChargeCents,
   isCancellationFeeKept,
   isPayoutOnItsWay,
@@ -253,7 +254,9 @@ export function ApproveOrDispute({
   const stripe = paymentsMode === 'stripe';
   // D15 / D18: the release CTA answers to the kill switch and to the mode;
   // reporting, withdrawing and moving on to review do not.
-  const releaseAllowed = paymentsMode !== 'disabled' && paymentsEnabled;
+  // S6 (N3): a card dispute on the held payment: release_job_payment refuses it, so no approval is offered.
+  const disputeHold = held && !!payment?.cardDispute;
+  const releaseAllowed = paymentsMode !== 'disabled' && paymentsEnabled && !disputeHold;
   // The one funding-CTA derivation (AUD-P1-02, lib/payments) — the same
   // predicate ClientJobDetail renders its checkout card from. True only for
   // the owner on a fundable job with no ledger or an authorized-only row.
@@ -433,6 +436,7 @@ export function ApproveOrDispute({
               refundFailed={isRefundFailed(payment)}
               refundArranged={isRefundArranged(payment)}
               payoutOnItsWay={isPayoutOnItsWay(payment)}
+              cardDispute={payment.cardDispute}
             />
             {held && !dispute && releaseAt != null && releaseAt > serverNowMs() ? (
               <Text style={styles.paymentNote}>
@@ -459,6 +463,10 @@ export function ApproveOrDispute({
                       ? // C4: requested is not released — the word waits for the transfer.
                         'Approved automatically with no issue reported. The payment is on its way to the worker and shows as released when the transfer lands.'
                       : 'You approved the work. The payment is on its way to the worker and shows as released when the transfer lands.'
+                    : disputeHold
+                      ? payment.cardDispute === 'open'
+                        ? 'Your bank is reviewing a dispute on this charge, so approval is unavailable until the bank decides. If something isn’t right with the work, you can still report the issue.'
+                        : 'Your bank decided a dispute on this charge and returned part of it to you. Brazos decides where the rest goes, so approval is unavailable.'
                     : releaseAllowed
                       ? // Tier A (C3, D23): approving REQUESTS the release; the
                         // transfer lands later, so the payment is "on its way".
@@ -466,7 +474,8 @@ export function ApproveOrDispute({
                       : 'Payments are paused right now, so approval is unavailable for the moment. If something isn’t right, you can still report the issue.'}
               </Text>
             )}
-            {!reporting && held && !dispute ? (
+            {/* S6 (N2): offered while the server would take the report (also after an approval, until the transfer starts). */}
+            {!reporting && canOfferIssueReport(payment, !!dispute) ? (
               <Button title="Report an Issue" variant="quiet" size="sm" onPress={() => setReporting(true)} testID="approve-sheet-report" />
             ) : null}
           </Card>

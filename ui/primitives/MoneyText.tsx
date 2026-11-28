@@ -63,6 +63,10 @@ type MoneyTextProps = {
   refundArranged?: boolean;
   /** This row is a tip. */
   tip?: boolean;
+  /** S6 (N3): a card dispute on this payment, open or lost (job_payment_facts). */
+  cardDispute?: 'open' | 'lost' | null;
+  /** S6 (N1): part or all of the worker's payout was taken back (job_payment_facts). */
+  payoutTakenBack?: 'part' | 'all' | null;
   /** The other person's first name, for "on its way to Sam". */
   counterpartFirstName?: string | null;
 };
@@ -82,6 +86,8 @@ export function MoneyText({
   refundFailed,
   refundArranged,
   tip,
+  cardDispute,
+  payoutTakenBack,
   counterpartFirstName,
 }: MoneyTextProps) {
   const { emerald: colors } = useThemeColors();
@@ -95,7 +101,7 @@ export function MoneyText({
     state && !SETTLED.includes(state) ? colors.muted : colors.money;
   const caption = state
     ? paymentCaption(
-        { status: state, releaseRequested, issueOpen, waitingOnPayoutSetup, refundFailed, refundArranged, refundQueued, feeKept, feeSent, payoutOnItsWay, tip, counterpartFirstName },
+        { status: state, releaseRequested, issueOpen, cardDispute, payoutTakenBack, waitingOnPayoutSetup, refundFailed, refundArranged, refundQueued, feeKept, feeSent, payoutOnItsWay, tip, counterpartFirstName },
         perspective
       )
     : null;

@@ -213,7 +213,8 @@ test('cancelJob calls cancel_job with the job id and a reason, and answers in pl
 
 test('the screens wire the actions through cancelJob with a ref guard, a confirm and no Alert', () => {
   const customer = read('screens/ClientJobDetailScreen.tsx');
-  assert.match(customer, /cancelJob\(cancelledJobId, 'customer_cancelled'\)/);
+  // S6: the customer's cancel sends the fee its confirm showed (cancel_job_within_fee, tests/paymentFacts.test.mjs).
+  assert.match(customer, /cancelJobWithinFee\(cancelledJobId, cancelFeeLimitCents\(preview\)\)/);
   assert.match(customer, /cancellingRef\.current/);
   assert.match(customer, /customerCancelConfirm\(/);
   const worker = read('screens/WorkerJobScreen.tsx');

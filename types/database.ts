@@ -3912,6 +3912,56 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      cancel_job_within_fee: {
+        Args: { p_job_id: string; p_max_fee_cents: number }
+        Returns: {
+          accepted_bid_id: string | null
+          accepted_offer_id: string | null
+          arrival_end_hour: number | null
+          arrival_start_hour: number | null
+          arrived_at: string | null
+          assigned_worker_id: string | null
+          budget_cents: number | null
+          budget_max_cents: number | null
+          budget_min_cents: number | null
+          cancel_reason: string | null
+          cancelled_at: string | null
+          cancelled_by: string | null
+          category: Database["public"]["Enums"]["job_category"]
+          client_id: string
+          completed_at: string | null
+          completion_photo_url: string | null
+          completion_photos: Json
+          completion_told_at: string | null
+          completion_videos: Json
+          created_at: string
+          description: string | null
+          en_route_at: string | null
+          final_amount_cents: number | null
+          id: string
+          job_number: number
+          late_minutes: number | null
+          late_reported_at: string | null
+          location: string | null
+          location_text: string | null
+          needed_today: boolean
+          photos: Json
+          pricing_mode: string
+          scheduled_date: string | null
+          scheduled_for: string | null
+          series_id: string | null
+          status: Database["public"]["Enums"]["job_status"]
+          title: string
+          videos: Json
+          visibility: Database["public"]["Enums"]["job_visibility"]
+        }
+        SetofOptions: {
+          from: "*"
+          to: "jobs"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       cancellation_fee_cents: {
         Args: { p_amount_cents: number; p_job_id: string }
         Returns: number
@@ -4283,6 +4333,13 @@ export type Database = {
       is_active_user: { Args: never; Returns: boolean }
       is_blocked_between: { Args: { a: string; b: string }; Returns: boolean }
       is_profile_active: { Args: { p_user: string }; Returns: boolean }
+      issue_report_refusal: {
+        Args: {
+          p_job: Database["public"]["Tables"]["jobs"]["Row"]
+          p_payment: Database["public"]["Tables"]["payments"]["Row"]
+        }
+        Returns: string
+      }
       job_day_reached: {
         Args: { p_at: string; p_date: string }
         Returns: boolean
@@ -4306,6 +4363,7 @@ export type Database = {
           offer_count: number
         }[]
       }
+      job_payment_facts: { Args: { p_job_id: string }; Returns: Json }
       job_payment_state: {
         Args: { p_job_id: string }
         Returns: {

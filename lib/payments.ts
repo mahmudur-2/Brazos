@@ -116,6 +116,14 @@ export type Payment = {
    *  payout of this row is on its way, put on the row by the read that fetched it (withPayoutFact);
    *  a read that does not ask writes false. lib/paymentRules.ts isPayoutOnItsWay reads it. */
   payoutOnItsWay: boolean;
+  /** S6 (root C): not columns. job_payment_facts, put on its own row by fetchJobPaymentState;
+   *  undefined when not asked or the read failed (each reader then keeps its rule before S6).
+   *  issueReportable: the customer may report an issue now (until the transfer starts).
+   *  cardDispute: a card dispute open, or one lost. netTransferredCents: the transfers less what was
+   *  taken back (null before any transfer). */
+  issueReportable?: boolean;
+  cardDispute?: 'open' | 'lost' | null;
+  netTransferredCents?: number | null;
 };
 
 /** A payments row as the database returns it, before the payout fact is put on it. */
@@ -302,17 +310,49 @@ export function withPayoutFact<R extends PaymentColumns>(row: R, onTheirWay: Rea
  * (20261112000100_schedules_loud.sql). The lifecycle surfaces use THIS.
  */
 export async function fetchJobPaymentState(jobId: string) {
-  // Codex R8-A1: the payout fact beside the row, in parallel.
-  const [{ data, error }, onTheirWay] = await Promise.all([
+  // Codex R8-A1: the payout fact beside the row, in parallel. S6: and job_payment_facts.
+  const [{ data, error }, onTheirWay, facts] = await Promise.all([
     supabase.rpc('job_payment_state', { p_job_id: jobId }),
     fetchPayoutsOnTheirWay(),
+    fetchJobPaymentFacts(jobId),
   ]);
 
   // The RPC returns NULL (not an error) when checkout never ran. PostgREST
   // serialises that as a row of nulls or nothing depending on version, so
   // key off the id.
   const row = (data ?? null) as PaymentColumns | null;
-  return { data: row && row.id ? withPayoutFact(row, onTheirWay) : null, error };
+  if (!row || !row.id) return { data: null, error };
+  const withFact = withPayoutFact(row, onTheirWay);
+  // S6: the facts hold only for the row they name; any other answer leaves them unknown.
+  if (!facts || facts.payment_id !== row.id) return { data: withFact, error };
+  const cardDispute: Payment['cardDispute'] = facts.card_dispute === 'open' ? 'open' : facts.card_dispute === 'lost' ? 'lost' : null;
+  return {
+    data: {
+      ...withFact,
+      issueReportable: facts.issue_reportable === true,
+      cardDispute,
+      netTransferredCents: typeof facts.net_transferred_cents === 'number' ? facts.net_transferred_cents : null,
+    },
+    error,
+  };
+}
+
+type JobPaymentFacts = {
+  payment_id?: unknown;
+  issue_reportable?: unknown;
+  card_dispute?: unknown;
+  net_transferred_cents?: unknown;
+};
+
+/** S6 (root C): job_payment_facts(job), or null when the read fails in any way (never a guess). */
+async function fetchJobPaymentFacts(jobId: string): Promise<JobPaymentFacts | null> {
+  try {
+    const { data, error } = await supabase.rpc('job_payment_facts', { p_job_id: jobId });
+    if (error || !data || typeof data !== 'object') return null;
+    return data as JobPaymentFacts;
+  } catch {
+    return null;
+  }
 }
 
 /**
