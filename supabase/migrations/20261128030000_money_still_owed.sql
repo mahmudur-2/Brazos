@@ -48,6 +48,9 @@
 -- KNOWN LIMIT (P4-06, not this file): a failed refund with no refund id, arranged outside Stripe,
 -- keeps the customer's deletion blocked until a developer corrects the row; refund_failed_before
 -- tells the owner.
+-- S4b (Gemini review of S4, edited in place, claim n): apply_payment_event finds a transfer event's
+-- payment by the transfer recorded (2), closes a dispute created already final (11), asks back what a
+-- late success received and notes no refund already covered (10, 15).
 -- Proof: supabase/tests/508_money_still_owed.sql.
 
 begin;
@@ -88,6 +91,7 @@ declare
   v_queue_tip   boolean := false;  -- B1 (c, e): queue the tip for transfer in this update
   v_dispute     text;              -- B13: the dispute's status
   v_fail_new    boolean := false;  -- F2: a refund.failed for a refund id not recorded before
+  v_back        integer;           -- S4b (Gemini claim 10): what a late success asks back
 begin
   select * into v_ev from public.payment_events where id = p_event_id for update;
   if not found then return jsonb_build_object('ok', false, 'error', 'unknown event'); end if;
@@ -111,7 +115,10 @@ begin
       select * into v_payment from public.payments
        where provider = 'stripe' and provider_ref = v_obj ->> 'payment_intent' for update;
     else
-      v_pid := nullif(v_obj -> 'metadata' ->> 'payment_id', '')::uuid;
+      -- S4b (Gemini claim 2): a transfer recorded on a payment is that payment's, whatever its metadata
+      -- says now; metadata.payment_id finds only a transfer not recorded yet.
+      select t.payment_id into v_pid from public.payment_transfers t where t.transfer_ref = v_obj ->> 'id';
+      v_pid := coalesce(v_pid, nullif(v_obj -> 'metadata' ->> 'payment_id', '')::uuid);
       if v_pid is not null then
         select * into v_payment from public.payments where id = v_pid for update;
       end if;
@@ -160,9 +167,11 @@ begin
       -- A5: one row per dispute id. A created event adds it once and never reopens it; a closed
       -- event records its status, the last one delivered wins, except that a dispute recorded as
       -- lost stays lost (R4-A2: a later close of the same id changes nothing; a person decides).
+      -- S4b (Gemini claim 11): a dispute created already won, lost or warning_closed is closed by it.
       if v_type = 'charge.dispute.created' then
-        insert into public.payment_disputes (dispute_ref, payment_id, amount_cents, status)
-        values (v_obj ->> 'id', v_payment.id, nullif(v_obj ->> 'amount', '')::integer, coalesce(v_dispute, 'unknown'))
+        insert into public.payment_disputes (dispute_ref, payment_id, amount_cents, status, closed_at)
+        values (v_obj ->> 'id', v_payment.id, nullif(v_obj ->> 'amount', '')::integer, coalesce(v_dispute, 'unknown'),
+                case when v_dispute in ('won', 'lost', 'warning_closed') then now() end)
         on conflict (dispute_ref) do nothing;
       elsif v_type = 'charge.dispute.closed' then
         insert into public.payment_disputes as d (dispute_ref, payment_id, amount_cents, status, closed_at)
@@ -177,6 +186,8 @@ begin
       -- (the field is always present on a real payment_intent) is taken as matching.
       if v_type = 'payment_intent.succeeded' then
         v_received := nullif(v_obj ->> 'amount_received', '')::bigint;
+        -- S4b (Gemini claim 10): what Stripe received, never more than the charge.
+        v_back := least(coalesce(v_received, v_payment.charge_amount_cents), v_payment.charge_amount_cents)::integer;
       end if;
 
       -- B1 (e): a tip is queued only for the charge its row was minted for.
@@ -213,7 +224,8 @@ begin
           -- F2: refund.failed has no arm: a person arranges the refund (payment_refund_failures).
           -- S4 (Codex P3-01): refunded only when the refunds and the lost disputes cover the charge; a
           -- dispute lost for part of it leaves the status as it was (the upsert above is already read).
-          when v_type = 'charge.dispute.closed' and v_dispute = 'lost' then
+          -- S4b (Gemini claim 11): a dispute created already lost too.
+          when v_type in ('charge.dispute.created', 'charge.dispute.closed') and v_dispute = 'lost' then
             (case when status in ('voided', 'failed') then status
                   when coalesce(refunded_cents, 0) + public.payment_lost_dispute_cents(v_payment) >= charge_amount_cents then 'refunded'
                   else status end)
@@ -237,9 +249,11 @@ begin
         release_requested_at = case when v_queue_tip then now() else release_requested_at end,
         transfer_cents = case when v_queue_tip then amount_cents - platform_fee_cents else transfer_cents end,
         -- S4 (Codex P1-04): whenever less than the whole charge was asked back (a refund made by hand
-        -- and recorded first wrote refund_cents), not only when nothing was.
+        -- and recorded first wrote refund_cents), not only when nothing was. S4b (Gemini claims 10, 15):
+        -- what Stripe received (v_back), and not when the refunds and lost disputes already cover it.
         last_error   = case when v_type = 'payment_intent.succeeded' and v_payment.status in ('voided', 'failed')
-                             and coalesce(v_payment.refund_cents, 0) < v_payment.charge_amount_cents
+                             and coalesce(v_payment.refund_cents, 0) < v_back
+                             and coalesce(v_payment.refunded_cents, 0) + public.payment_lost_dispute_cents(v_payment) < v_back
                             then 'funded after the row was voided; refunding in full'
                             -- B1 (e): the charge was not for this row's amount.
                             when v_tip_charged and not v_queue_tip
@@ -258,14 +272,15 @@ begin
         -- refunds_due, which process-settlements drains. Once only: a refund
         -- already queued or recorded is never re-queued.
         -- S4 (Codex P1-04): the whole charge whatever was refunded first, in either event order; a
-        -- refund already asked for the whole charge is left as it is.
+        -- refund already asked for the whole charge is left as it is. S4b (Gemini claim 10): what
+        -- Stripe received when that is less (v_back).
         refund_cents = case when v_type = 'charge.refunded' then coalesce(refund_cents, v_refunded)
                             when v_type = 'payment_intent.succeeded' and v_payment.status in ('voided', 'failed')
-                             and coalesce(v_payment.refund_cents, 0) < v_payment.charge_amount_cents
-                            then charge_amount_cents
+                             and coalesce(v_payment.refund_cents, 0) < v_back
+                            then v_back
                             else refund_cents end,
         refund_reason = case when v_type = 'payment_intent.succeeded' and v_payment.status in ('voided', 'failed')
-                              and coalesce(v_payment.refund_cents, 0) < v_payment.charge_amount_cents
+                              and coalesce(v_payment.refund_cents, 0) < v_back
                              then 'funded_after_void'
                              else refund_reason end,
         -- R5-A3: charge.refunded never writes it (refunds.data[0] is the newest refund, a hand one too).
@@ -325,7 +340,7 @@ end $$;
 revoke all on function public.apply_payment_event(text) from public, anon, authenticated;
 grant execute on function public.apply_payment_event(text) to service_role;
 comment on function public.apply_payment_event(text) is
-  'service_role only: applies one stored provider event to its payments row, idempotently. R5b (E-6): a payment_intent.succeeded on a voided or failed row queues a full refund (refund_reason funded_after_void). B1: a payment_intent.succeeded on an unfunded tip holds it and queues the whole tip for transfer when amount_received equals charge_amount_cents. 20261112010200: received_cents, refunded_cents and chargeback_cents record the provider''s facts; a job payment charged a different amount stays held with last_error; transfers are recorded once in payment_transfers (payment_record_transfer / payment_record_reversal); a card dispute clears its block only when won or when an inquiry closes (warning_closed), lost refunds the row, any other closing status keeps the block for a person; payment_intent.payment_failed changes nothing. 20261115000600: every rule reads only this event and durable rows, never another event''s payload; an intent, charge, dispute or refund event finds its row by the intent id (provider_ref), a transfer event by metadata.payment_id (R7-A1); the refund status follows the greatest refunded total and refunded stays refunded; payment_disputes keeps one row per dispute id (created adds it once, closed records its status, the last delivered wins, but lost stays lost) and the money stays blocked while any dispute of the payment is neither won nor warning_closed; refund.failed records the failed refund once per refund id in payment_refund_failures, raises refund_failed_at for a new one, keeps the failed refund in refund_ref when none was recorded, only for the app''s own refund of the current attempt: that attempt began and the refund carries this payment''s metadata.payment_id (R5-A3, R6-A1), and changes no status and no refunded total; charge.refunded never writes refund_ref (R5-A3). 20261128010000 (S2): payment_intent.succeeded records charge_ref (the intent''s latest_charge, only when it is an id) once; a transfer.created or transfer.reversed whose id is not recorded for this payment yet raises unless it went to the payee''s payout account, from charge_ref, for transfer_cents, in usd (each compared when the transfer carries the key), so nothing is credited or parked and event_failed lists it. 20261128030000 (S4): a lost card dispute marks the row refunded only when refunded_cents plus the lost disputes (payment_lost_dispute_cents) cover the charge, otherwise the status stays as it was; charge.refunded counts the lost disputes too; a payment_intent.succeeded on a voided or failed row asks the whole charge back whenever less was asked (a refund made by hand and recorded first).';
+  'service_role only: applies one stored provider event to its payments row, idempotently. R5b (E-6): a payment_intent.succeeded on a voided or failed row queues a full refund (refund_reason funded_after_void). B1: a payment_intent.succeeded on an unfunded tip holds it and queues the whole tip for transfer when amount_received equals charge_amount_cents. 20261112010200: received_cents, refunded_cents and chargeback_cents record the provider''s facts; a job payment charged a different amount stays held with last_error; transfers are recorded once in payment_transfers (payment_record_transfer / payment_record_reversal); a card dispute clears its block only when won or when an inquiry closes (warning_closed), lost refunds the row, any other closing status keeps the block for a person; payment_intent.payment_failed changes nothing. 20261115000600: every rule reads only this event and durable rows, never another event''s payload; an intent, charge, dispute or refund event finds its row by the intent id (provider_ref), a transfer event by metadata.payment_id (R7-A1); the refund status follows the greatest refunded total and refunded stays refunded; payment_disputes keeps one row per dispute id (created adds it once, closed records its status, the last delivered wins, but lost stays lost) and the money stays blocked while any dispute of the payment is neither won nor warning_closed; refund.failed records the failed refund once per refund id in payment_refund_failures, raises refund_failed_at for a new one, keeps the failed refund in refund_ref when none was recorded, only for the app''s own refund of the current attempt: that attempt began and the refund carries this payment''s metadata.payment_id (R5-A3, R6-A1), and changes no status and no refunded total; charge.refunded never writes refund_ref (R5-A3). 20261128010000 (S2): payment_intent.succeeded records charge_ref (the intent''s latest_charge, only when it is an id) once; a transfer.created or transfer.reversed whose id is not recorded for this payment yet raises unless it went to the payee''s payout account, from charge_ref, for transfer_cents, in usd (each compared when the transfer carries the key), so nothing is credited or parked and event_failed lists it. 20261128030000 (S4): a lost card dispute marks the row refunded only when refunded_cents plus the lost disputes (payment_lost_dispute_cents) cover the charge, otherwise the status stays as it was; charge.refunded counts the lost disputes too; a payment_intent.succeeded on a voided or failed row asks the whole charge back whenever less was asked (a refund made by hand and recorded first). S4b (Gemini review of S4): a transfer event finds its payment by the transfer recorded (payment_transfers) before metadata.payment_id; a dispute created already won, lost or warning_closed is closed by that event, and one created lost counts as one closed lost; a late success asks back what the intent received (amount_received, never more than the charge) and writes its refunding note only while the refunds and the lost disputes cover less than that.';
 
 -- ---------------------------------------------------------------------------
 -- 3. payment_refund_owed(payments), replaced from 20261116300500_refund_owed.sql. Same signature,

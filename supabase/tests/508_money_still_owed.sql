@@ -18,7 +18,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(21);
+select plan(29);
 
 select tests.create_user('s4.customer@brazos.test', 'Sia Customer') as c1 \gset
 select tests.create_user('s4.worker@brazos.test',   'Sol Worker')   as w1 \gset
@@ -288,6 +288,79 @@ select is((select count(*) from public.notification_outbox o
             where o.recipient_id = :'a1' and o.type = 'admin_attention'
               and o.body = 'A customer disputed a card charge with their bank. Answer the dispute in Stripe before the due date Stripe shows.'),
   1::bigint, 'N2: the next run sends no second notice while the dispute stays open');
+
+-- ---------------------------------------------------------------------------
+-- G. The Gemini review of S4 (night 2026-11-28, claim n = Gn): each test fails on the code before its
+--    repair, but for those named a control.
+-- ---------------------------------------------------------------------------
+-- The card disputes of one payment: status/lost/chargeback_cents/dispute rows/all closed.
+create or replace function tests.s4_disp(p_pid uuid) returns text language sql as $$
+  select p.status::text || '/' || public.payment_lost_dispute_cents(p) || '/' || coalesce(p.chargeback_cents::text, 'null')
+         || '/' || (select count(*) from public.payment_disputes d where d.payment_id = p.id)
+         || '/' || coalesce((select bool_and(d.closed_at is not null) from public.payment_disputes d where d.payment_id = p.id)::text, 'none')
+    from public.payments p where p.id = p_pid
+$$;
+
+-- G11: a dispute whose created event already carries a final status (here lost, for the whole charge).
+select tests.s4_hire('S4-G11 created lost', :'c1', :'w1') as jg11 \gset
+select tests.s4_paid(:'jg11', :'w1') as pg11 \gset
+select charge_amount_cents as cg11 from public.payments where id = :'pg11' \gset
+select tests.s4_dispute('evt_s4_g11a', 'charge.dispute.created', :'pg11', 'dp_s4_g11', 'lost', :cg11);
+select public.notify_attention_admins() as g11n \gset
+select is(tests.s4_disp(:'pg11') || ' | ' || tests.s4_blocks(:'c1', :'jg11') || ' | ' || tests.s4_blocks(:'w1', :'jg11')
+          || ' | ' || exists (select 1 from public.admin_attention_seen s where s.key = 'card_dispute_new:' || md5('dp_s4_g11'))::text,
+  'refunded/' || :cg11 || '/' || :cg11 || '/1/true | <none> | <none> | false',
+  'G11a: a dispute created already lost is closed by that event: refunded, nobody blocked, no dispute notice (was: still open, both blocked)');
+select tests.s4_dispute('evt_s4_g11b', 'charge.dispute.closed', :'pg11', 'dp_s4_g11', 'lost', :cg11);
+select is(tests.s4_disp(:'pg11'), 'refunded/' || :cg11 || '/' || :cg11 || '/1/true',
+  'G11b (control): the closed event of the same dispute, delivered later, changes nothing a second time (counted once)');
+select is(tests.s4_disp(:'pd'), 'refunded/' || :cd || '/' || :cd || '/1/true',
+  'G11c (control): the usual order, created open then closed lost (D above), is unchanged');
+
+-- G2: a transfer event finds its payment by the transfer recorded, before metadata.payment_id.
+select tests.s4_hire('S4-G2 reversed, no label', :'c1', :'w1') as jg2 \gset
+select tests.s4_paid(:'jg2', :'w1') as pg2 \gset
+select tests.s4_event('evt_s4_g2', 'transfer.reversed', jsonb_build_object(
+  'id', 'tr_s4_' || left(md5(:'pg2'), 12), 'object', 'transfer',
+  'amount', (select transfer_cents from public.payments where id = :'pg2'),
+  'amount_reversed', (select transfer_cents from public.payments where id = :'pg2'), 'reversed', true,
+  'metadata', '{}'::jsonb));
+select is((select coalesce(e.payment_id = :'pg2', false)::text from public.payment_events e where e.id = 'evt_s4_g2')
+          || '/' || (select status::text || '/' || (transfer_reversed_at is not null)::text from public.payments where id = :'pg2'),
+  'true/held/true',
+  'G2a: a reversal whose metadata was emptied is applied to the payment its transfer is recorded on (was: dropped, the payment still released)');
+select tests.s4_hire('S4-G2b reversed, other label', :'c1', :'w1') as jg2b \gset
+select tests.s4_paid(:'jg2b', :'w1') as pg2b \gset
+select tests.s4_event('evt_s4_g2b', 'transfer.reversed', jsonb_build_object(
+  'id', 'tr_s4_' || left(md5(:'pg2b'), 12), 'object', 'transfer',
+  'amount', (select transfer_cents from public.payments where id = :'pg2b'),
+  'amount_reversed', (select transfer_cents from public.payments where id = :'pg2b'), 'reversed', true,
+  'metadata', jsonb_build_object('payment_id', :'pw'))) ->> 'ok' as g2b_ok \gset
+select is(:'g2b_ok' || '/' || (select status::text from public.payments where id = :'pg2b')
+          || '/' || (select status::text from public.payments where id = :'pw'),
+  'true/held/released',
+  'G2b: a reversal whose metadata names another payment is applied to the payment its transfer is recorded on (was: refused on every retry)');
+
+-- G10: a late success on a cancelled payment asks back what Stripe received, never more.
+select tests.s4_hire('S4-G10 received less', :'c1', :'w1') as jg10 \gset
+select tests.s4_voided(:'jg10', :'c1', :'w1', 'pi_s4_g10') as pg10 \gset
+select tests.s4_event('evt_s4_g10a', 'payment_intent.succeeded', jsonb_build_object(
+  'id', 'pi_s4_g10', 'object', 'payment_intent', 'status', 'succeeded', 'amount_received', 3000,
+  'metadata', jsonb_build_object('payment_id', :'pg10')));
+select is(tests.s4_state(:'pg10'), 'voided/3000/funded_after_void',
+  'G10a: Stripe received 3,000: 3,000 is asked back (was: the whole charge)');
+select tests.s4_refunded('evt_s4_g10b', :'pg10', 3000);
+select is(tests.s4_blocks(:'c1', :'jg10'), '<none>',
+  'G10b: the 3,000 refunded: nothing blocks the customer (was: blocked for good)');
+
+-- G15 (4): refunds by hand that already cover the charge: the late success says no "refunding in full".
+select tests.s4_hire('S4-G15 covered first', :'c1', :'w1') as jg15 \gset
+select tests.s4_voided(:'jg15', :'c1', :'w1', 'pi_s4_g15') as pg15 \gset
+select tests.s4_refunded('evt_s4_g15a', :'pg15', 1000);
+select tests.s4_refunded('evt_s4_g15b', :'pg15', (select charge_amount_cents from public.payments where id = :'pg15'));
+select tests.s4_succeeded('evt_s4_g15c', :'pg15');
+select is((select coalesce(last_error, '<none>') from public.payments where id = :'pg15'), 'job cancelled before funding',
+  'G15: the charge was already refunded in full: the cancel''s note stays, no "refunding in full" (was: written)');
 
 -- ---------------------------------------------------------------------------
 -- Z. The helper.

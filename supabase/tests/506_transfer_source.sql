@@ -220,9 +220,13 @@ select is((select (transfer_reversed_at is not null)::text || '/' || status::tex
              from public.payments where id = :'p3'),
   'true/held/null', 'S2b c2: it parks the payment, and its late transfer.created does not un-park it');
 
--- f. A transfer recorded on one payment and labelled for another is not credited (claim 1).
-select is(tests.s2_event('evt_s2_tc_cross', 'transfer.created', tests.s2_transfer(:'p3', 'tr_s2_legacy', null)) ->> 'ok', 'false',
-  'S2b f: another payment''s transfer, labelled for this one, is not credited');
+-- f. A transfer recorded on one payment and labelled for another is not credited (claim 1). S4b (Gemini
+--    review of S4, claim 2): the event now applies to the payment the transfer is recorded on (was: refused).
+select tests.s2_event('evt_s2_tc_cross', 'transfer.created', tests.s2_transfer(:'p3', 'tr_s2_legacy', null)) ->> 'ok' as cross_ok \gset
+select is(:'cross_ok' || '/' || (select count(*) from public.payment_transfers t where t.payment_id = :'p3' and t.transfer_ref = 'tr_s2_legacy')
+          || '/' || coalesce((select (e.payment_id = :'p2')::text from public.payment_events e where e.id = 'evt_s2_tc_cross'), 'null'),
+  'true/0/true',
+  'S2b f: another payment''s transfer, labelled for this one, is not credited to it: the event applies to the payment it is recorded on');
 
 -- d. A latest_charge that is not an id records no charge (claim 10).
 select tests.s2_hire('S2b job four') as j4 \gset
