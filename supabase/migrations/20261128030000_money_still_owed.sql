@@ -53,7 +53,9 @@
 -- late success received and notes no refund already covered (10, 15); payment_attention counts an open
 -- inquiry as undecided (3), shows the rest less the lost disputes (4), lets a known lost dispute with a
 -- refund failure reach refund_failed_before (5) and keeps a card dispute line only while something is
--- left to decide (7).
+-- left to decide (7); payment_unsettled_for and account_deletion_blockers hold neither party on the rest
+-- of a no-show refund by hand (6), free both on a held row whose refund is no longer owed and whose fee
+-- is recorded (7) and the payee of an open dispute on a row that never paid them (8).
 -- Proof: supabase/tests/508_money_still_owed.sql.
 
 begin;
@@ -394,12 +396,15 @@ as $fn$
           -- (refund_cents = charge_amount_cents, no transfer) and on which no refund is owed: its refund
           -- failed and was arranged another way (resolve_refund_failure), and the row never leaves held.
           -- Owed is the money lane's one rule (payment_refund_owed); an unknown answer keeps it open.
+          -- S4b (Gemini claim 7): or the whole charge directed to a refund and a transfer, the transfer
+          -- recorded (a late cancel whose refund came back through a lost card dispute, its fee recorded
+          -- by hand: the row never leaves held). While the fee is not sent, both still wait.
           and not coalesce(
                 p.status = 'held'
                 and p.provider = 'stripe'
                 and coalesce(p.refund_cents, 0) > 0
-                and p.refund_cents = p.charge_amount_cents
-                and coalesce(p.transfer_cents, 0) = 0
+                and p.refund_cents + coalesce(p.transfer_cents, 0) = p.charge_amount_cents
+                and (coalesce(p.transfer_cents, 0) = 0 or p.transfer_ref is not null)
                 and not public.payment_refund_owed(p),
                 false))
       -- partially_refunded is written only by charge.refunded, on a stripe row; a sandbox row finalised
@@ -409,8 +414,11 @@ as $fn$
         and p.provider = 'stripe'
         and (
           -- No release asked for: refunded in part outside the app, the rest held until a person
-          -- decides who gets it. Either side may still be owed it.
-          p.release_requested_at is null
+          -- decides who gets it. Either side may still be owed it. S4b (Gemini claim 6): not when the
+          -- whole charge is asked back and nothing is sent to the payee (a no-show claim withdrawn after
+          -- a refund by hand): the rest is the payer's, held by the refund owed below.
+          (p.release_requested_at is null
+           and not (coalesce(p.refund_cents, 0) = p.charge_amount_cents and coalesce(p.transfer_cents, 0) = 0))
           -- A14 review: the worker waits while the fee (or the tip) is still in transfers_due.
           or (p.payee_id = p_user and coalesce(p.transfer_cents, 0) > 0 and p.transfer_ref is null)
           -- The customer waits while a refund of the payment is owed (A10-05, decision 7: the money
@@ -421,7 +429,11 @@ as $fn$
       )
       -- S4 (Codex P4-01): a card dispute the bank has not closed holds both parties, whatever the
       -- status (a dispute after the payout too). It ends when the bank's close is applied.
-      or exists (select 1 from public.payment_disputes d where d.payment_id = p.id and d.closed_at is null)
+      -- S4b (Gemini claim 8): the payee only while the payment can still pay them: not on a voided,
+      -- failed or refunded row that never sent them a transfer.
+      or (exists (select 1 from public.payment_disputes d where d.payment_id = p.id and d.closed_at is null)
+          and (p.payer_id = p_user or p.status not in ('voided', 'failed', 'refunded')
+               or exists (select 1 from public.payment_transfers t where t.payment_id = p.id)))
       -- S4 (Codex P4-05): a refund still owed holds the payer, whatever the status (a cancelled
       -- payment charged late; the rest after a partly lost dispute). An unknown answer counts as owed.
       or (p.payer_id = p_user and coalesce(public.payment_refund_owed(p), true))
@@ -429,7 +441,7 @@ as $fn$
 $fn$;
 revoke all on function public.payment_unsettled_for(public.payments, uuid) from public, anon, authenticated, service_role;
 comment on function public.payment_unsettled_for(public.payments, uuid) is
-  'production-36h S1 M3: true while this payment still moves money to or from p_user (the payer or the payee): any status outside released, paid_out, refunded, partially_refunded, failed and voided, but for a held stripe row whose whole charge is directed to a refund (refund_cents = charge_amount_cents, no transfer) with no refund owed (A10-05: a failed refund arranged another way); and a stripe partially_refunded row while no release was asked for (a refund made outside the app, the rest held), for the payee while its fee or tip is still queued (transfer_cents > 0, no transfer_ref), for the payer while a refund is owed. Owed is public.payment_refund_owed(payments), the money lane''s one rule, never copied here; an unknown answer counts as owed. Stable: it reads payment_refund_failures through that rule. The one rule account_deletion_blockers reads. Called only inside definer functions. S4 (20261128030000): whatever the status, a card dispute the bank has not closed (payment_disputes.closed_at null) holds both parties, and a refund owed holds the payer.';
+  'production-36h S1 M3: true while this payment still moves money to or from p_user (the payer or the payee): any status outside released, paid_out, refunded, partially_refunded, failed and voided, but for a held stripe row whose whole charge is directed to a refund (refund_cents = charge_amount_cents, no transfer) with no refund owed (A10-05: a failed refund arranged another way); and a stripe partially_refunded row while no release was asked for (a refund made outside the app, the rest held), for the payee while its fee or tip is still queued (transfer_cents > 0, no transfer_ref), for the payer while a refund is owed. Owed is public.payment_refund_owed(payments), the money lane''s one rule, never copied here; an unknown answer counts as owed. Stable: it reads payment_refund_failures through that rule. The one rule account_deletion_blockers reads. Called only inside definer functions. S4 (20261128030000): whatever the status, a card dispute the bank has not closed (payment_disputes.closed_at null) holds both parties, and a refund owed holds the payer. S4b (Gemini review of S4): the open dispute holds the payee only while the payment can still pay them (not a voided, failed or refunded row with no transfer recorded); a partly refunded row with no release asked holds both only while the whole charge is not asked back with nothing for the payee; the held exception (A10-05) also covers a held stripe row whose whole charge is directed to a refund no longer owed and a transfer that is recorded.';
 
 -- ---------------------------------------------------------------------------
 -- 5. account_deletion_blockers(), replaced from 20261116410000_account_deletion_process.sql. Same
@@ -502,7 +514,10 @@ as $function$
         -- (payment_refund_owed, A10-05).
         when 'partially_refunded' then
           case
+            -- S4b (Gemini claim 6): as payment_unsettled_for, not when the whole charge is asked back
+            -- with nothing for the payee (then only the payer is held: the refund owed).
             when p.release_requested_at is null
+                 and not (coalesce(p.refund_cents, 0) = p.charge_amount_cents and coalesce(p.transfer_cents, 0) = 0)
               then 'Part of this payment was refunded, and the rest is still held until support decides who gets it.'
             -- A10-05 (decision 7, the reader's P10): a partly refunded tip whose transfer is queued
             -- holds no cancellation fee.
@@ -554,7 +569,7 @@ $function$;
 revoke all on function public.account_deletion_blockers() from public, anon;
 grant execute on function public.account_deletion_blockers() to authenticated;
 comment on function public.account_deletion_blockers() is
-  'Everything still tying auth.uid() to money or to another person''s work. Empty = deletion permitted. Every status filter is an allow-list of terminal values (NOT IN), so an unclassified or newly added enum value blocks by default. Takes no parameters on purpose: a caller-supplied id would make this an oracle for other accounts. A14 (2026-10-03): partially_refunded counts as finished — it is the late-cancellation ledger''s final state — for the customer, and for the worker once the fee has left; a stripe row with transfer_cents > 0 and no transfer_ref still blocks its payee (A14 review), because the fee is still in transfers_due. production-36h S1 M3: the payment filter is payment_unsettled_for(); a stripe partially_refunded row with no release asked for (refunded in part outside the app, the rest held) blocks both sides, and one on which a refund is owed (payment_refund_owed, A10-05) blocks the customer; a held stripe row whose whole charge went to a refund that failed and was arranged another way (no refund owed) blocks nobody (A10-05); a partly refunded tip whose transfer is queued says This tip has not reached your payout account yet. S4 (20261128030000): a card dispute the bank has not closed blocks both sides whatever the status (label Card dispute: A bank is reviewing a dispute about this payment. This account can be deleted after the bank decides.); a refund owed blocks the customer whatever the status (on released, paid_out, refunded, failed or voided: Your refund for this payment has not reached your card yet.).';
+  'Everything still tying auth.uid() to money or to another person''s work. Empty = deletion permitted. Every status filter is an allow-list of terminal values (NOT IN), so an unclassified or newly added enum value blocks by default. Takes no parameters on purpose: a caller-supplied id would make this an oracle for other accounts. A14 (2026-10-03): partially_refunded counts as finished — it is the late-cancellation ledger''s final state — for the customer, and for the worker once the fee has left; a stripe row with transfer_cents > 0 and no transfer_ref still blocks its payee (A14 review), because the fee is still in transfers_due. production-36h S1 M3: the payment filter is payment_unsettled_for(); a stripe partially_refunded row with no release asked for (refunded in part outside the app, the rest held) blocks both sides, and one on which a refund is owed (payment_refund_owed, A10-05) blocks the customer; a held stripe row whose whole charge went to a refund that failed and was arranged another way (no refund owed) blocks nobody (A10-05); a partly refunded tip whose transfer is queued says This tip has not reached your payout account yet. S4 (20261128030000): a card dispute the bank has not closed blocks both sides whatever the status (label Card dispute: A bank is reviewing a dispute about this payment. This account can be deleted after the bank decides.); a refund owed blocks the customer whatever the status (on released, paid_out, refunded, failed or voided: Your refund for this payment has not reached your card yet.). S4b (Gemini review of S4): a partly refunded row with no release asked whose whole charge is asked back, with nothing for the payee, says Part of your refund has not reached your card yet.';
 
 -- ---------------------------------------------------------------------------
 -- 6. payment_attention, replaced from 20261116290000_money_timers.sql. Same columns and ACL

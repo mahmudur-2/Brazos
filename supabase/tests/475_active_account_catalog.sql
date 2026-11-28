@@ -400,9 +400,10 @@ insert into access_pins values
   ('public.begin_job_payment(uuid)',                                        'ebbfef5f06f609db3a0058c56fdabc2c'),
   ('public.begin_tip_payment(uuid,integer)',                                'e18f3f043006bdd8a06fffb4ce06c433'),
   ('public.account_cleanup_guard()',                                        '82e6c268b146873ea3bec3520af00570'),
-  -- S4 (money_still_owed) restates these two and notify_attention_admins(), pinned here from that file on.
-  ('public.payment_unsettled_for(public.payments,uuid)',                    '5e367ffe5dba2785890a548c60a9716b'),
-  ('public.account_deletion_blockers()',                                    'd484162741a4ec3c6c6611c7ba938756'),
+  -- S4 (money_still_owed) restates these two and notify_attention_admins(), pinned here from that file on
+  -- (S4b, the Gemini review of S4, re-set them).
+  ('public.payment_unsettled_for(public.payments,uuid)',                    'b60f8791f2f2fcccec27ef0e9024e76f'),
+  ('public.account_deletion_blockers()',                                    'b411e67def3a262ec52b017402e1d749'),
   ('public.delete_my_account()',                                            '6b2f3f2edf774b58a360230e77721262'),
   -- S8 R2 (private_data) restates these two (the files step), pinned here from that file on.
   ('public.claim_account_cleanups(integer)',                                '1da755ebe045190aab4dcd1a4e9ef0ee'),

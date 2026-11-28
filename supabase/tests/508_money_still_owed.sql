@@ -18,7 +18,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(34);
+select plan(38);
 
 select tests.create_user('s4.customer@brazos.test', 'Sia Customer') as c1 \gset
 select tests.create_user('s4.worker@brazos.test',   'Sol Worker')   as w1 \gset
@@ -420,6 +420,41 @@ select tests.s4_dispute('evt_s4_g7ca', 'charge.dispute.created', :'pg7c', 'dp_s4
 select tests.s4_dispute('evt_s4_g7cb', 'charge.dispute.closed', :'pg7c', 'dp_s4_g7c', 'lost', 1000);
 select is(tests.s4_lines(:'pg7c'), 'money_short/' || (select m.short_cents from public.payment_money m where m.payment_id = :'pg7c'),
   'G7c: released, part lost: only money_short (was: also card_dispute_lost, for good)');
+
+-- G6: the no-show claim withdrawn after a hand refund (W above) asks the whole charge back: the worker
+--     is not held, and the customer reads that the rest of the refund is on its way.
+select is(tests.s4_blocks(:'w1', :'jn') || ' / ' || tests.s4_blocks(:'c1', :'jn'),
+  '<none> / payment_outgoing|Payment you sent|Part of your refund has not reached your card yet.',
+  'G6: nothing is held for the worker, and the customer waits for the refund (was: both told the rest is held until support decides)');
+
+-- G7 (a): a late cancel, then a card dispute lost for the refund asked, before the fee was sent.
+select tests.s4_hire('S4-G7a late cancel, then lost', :'c1', :'w1') as jg7a \gset
+select tests.test_fund_job(:'jg7a') as pg7a \gset
+select tests.authenticate_as(:'w1');
+select public.transition_job_status(:'jg7a', 'in_progress');
+select tests.authenticate_as(:'c1');
+select public.cancel_job(:'jg7a', 'customer_cancelled');
+select tests.clear_auth();
+select refund_cents as rg7a, transfer_cents as tg7a from public.payments where id = :'pg7a' \gset
+select tests.s4_dispute('evt_s4_g7aa', 'charge.dispute.created', :'pg7a', 'dp_s4_g7a', 'needs_response', :rg7a);
+select tests.s4_dispute('evt_s4_g7ab', 'charge.dispute.closed', :'pg7a', 'dp_s4_g7a', 'lost', :rg7a);
+select is(tests.s4_blocks(:'c1', :'jg7a') || ' / ' || tests.s4_blocks(:'w1', :'jg7a') || ' / ' || tests.s4_lines(:'pg7a'),
+  'payment_outgoing|Payment you sent|This payment is being held for a job and has not been released. / '
+  || 'payment_incoming|Payment owed to you|This payment is being held for a job and has not been released. / card_dispute_lost/' || :tg7a,
+  'G7a1 (control): the bank returned the refund asked; the fee is not sent: both wait, and the owner''s list says the owner decides');
+select public.record_settlement_sent(:'pg7a', 'transfer', 'tr_s4_g7a_hand', :tg7a);
+select is(tests.s4_blocks(:'c1', :'jg7a') || ' / ' || tests.s4_blocks(:'w1', :'jg7a'), '<none> / <none>',
+  'G7a2: the owner paid the fee by hand and recorded it: nothing is left, both may delete (was: both blocked for good, the row stays held)');
+
+-- G8: a cancelled payment charged late and disputed: the dispute holds the customer, not the worker.
+select tests.s4_hire('S4-G8 late charge disputed', :'c1', :'w1') as jg8 \gset
+select tests.s4_voided(:'jg8', :'c1', :'w1', 'pi_s4_g8') as pg8 \gset
+select tests.s4_succeeded('evt_s4_g8a', :'pg8');
+select tests.s4_dispute('evt_s4_g8b', 'charge.dispute.created', :'pg8', 'dp_s4_g8', 'needs_response',
+  (select charge_amount_cents from public.payments where id = :'pg8'));
+select is(tests.s4_blocks(:'w1', :'jg8') || ' / ' || tests.s4_blocks(:'c1', :'jg8'),
+  '<none> / payment_outgoing|Card dispute|A bank is reviewing a dispute about this payment. This account can be deleted after the bank decides.',
+  'G8: the worker was never paid from it and may delete (was: blocked until the bank decides); the customer waits for the bank');
 
 -- ---------------------------------------------------------------------------
 -- Z. The helper.

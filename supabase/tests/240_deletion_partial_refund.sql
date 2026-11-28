@@ -45,7 +45,9 @@ select tests.clear_auth();
 -- ---------------------------------------------------------------------------
 -- 2. The gate still blocks on money that is moving (the positive control), by name.
 -- ---------------------------------------------------------------------------
-update public.payments set status = 'held' where id = :'payment';
+-- S4b (Gemini review of S4, claim 7): with the fee not sent yet; a held row whose refund is no longer
+-- owed and whose fee is recorded is settled for both (20261128030000).
+update public.payments set status = 'held', transfer_ref = null where id = :'payment';
 select tests.authenticate_as(:'customer');
 select is(
   (select row(b.kind, b.ref_id, b.label, b.detail) from public.account_deletion_blockers() b),
