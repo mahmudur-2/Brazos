@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { useProofUri } from '../hooks/useProofUri';
 import {
   radius,
   spacing,
@@ -26,7 +27,8 @@ export function JobVideo({ uri, label }: { uri: string; label: string }) {
   const { palette: colors } = useThemeColors();
   const styles = stylesFor(colors);
   const [active, setActive] = useState(false);
-  const player = useVideoPlayer(uri, (p) => {
+  // R1: a completion video in job-proof plays from its signed link (no source while it is signed).
+  const player = useVideoPlayer(useProofUri(uri), (p) => {
     // A frame shortly into the clip is usually more useful than its opening
     // camera-roll frame. The native player clamps this for very short videos.
     p.currentTime = 0.5;

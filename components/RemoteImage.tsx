@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
-import { Image, type ImageStyle, type StyleProp } from 'react-native';
+import { Image, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
+import { useProofUri } from '../hooks/useProofUri';
 
 /**
  * RUN MOTION1 (C4) — EVERY REMOTE PHOTO, THROUGH ONE BOUNDARY.
@@ -82,7 +83,7 @@ export type RemoteImageProps = {
 };
 
 export function RemoteImage({
-  uri,
+  uri: givenUri,
   style,
   contentFit = 'cover',
   placeholder = null,
@@ -91,6 +92,9 @@ export function RemoteImage({
   accessibilityLabel,
   cacheKey,
 }: RemoteImageProps) {
+  // R1: a job-proof reference is signed first; until then (or if it cannot be) the box stays empty.
+  const uri = useProofUri(givenUri);
+  if (uri === null) return <View style={style as StyleProp<ViewStyle>} />;
   if (!ExpoImage) {
     return (
       <Image

@@ -54,7 +54,9 @@ availability calendar).
 
 From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECURITY-VERDICT.md`).
 
-- L1. Move the `job-photos` completion and review folders to signed URLs (D-20261108-12).
+- L1. New completion proof goes to the private bucket `job-proof` (`20261128080000_private_data.sql`);
+  after the store build is on the phones, one small migration closes the old public path (the job
+  branch of `job_photos_insert`) and the proof already in `job-photos` is removed; review photos stay public.
 - L2. The postcss advisory waits for an Expo major.
 - L6. Dependabot (on since the repo went public, 2026-11-09) lists 9 alerts (4 high, 4 moderate, 1 low)
   at https://github.com/mahmudur-2/Brazos/security/dependabot. Triaged 2026-11-11 (ledger N6): all in

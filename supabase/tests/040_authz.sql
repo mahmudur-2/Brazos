@@ -1052,8 +1052,9 @@ select policies_are('storage', 'objects', ARRAY[
   'chat_photos_insert_party', 'chat_photos_read_party',
   'job_photos_delete_own_completion', 'job_photos_delete_own_posting', 'job_photos_delete_own_review',
   'job_photos_insert', 'job_photos_insert_review', 'job_photos_read',
+  'job_proof_delete', 'job_proof_insert', 'job_proof_read',
   'objects_active_select', 'objects_active_insert', 'objects_active_update', 'objects_active_delete'],
-  'catalog: storage.objects carries exactly these fifteen policies — eight writes and three reads across three buckets, and the four restrictive active-account policies (active_account_rule)');
+  'catalog: storage.objects carries exactly these eighteen policies — ten writes and four reads across four buckets (job-proof: private_data), and the four restrictive active-account policies (active_account_rule)');
 
 -- The eight write policies: command and roles, one assertion each.
 select policy_cmd_is('storage', 'objects', 'avatars_insert', 'INSERT', 'catalog: avatars_insert is FOR INSERT');

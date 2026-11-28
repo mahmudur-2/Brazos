@@ -17,6 +17,8 @@ import {
 const BUCKET = 'job-photos';
 const AVATAR_BUCKET = 'avatars';
 const CHAT_BUCKET = 'chat-photos';
+/** R1 (20261128080000_private_data.sql): the private bucket of a finished job's proof. */
+const PROOF_BUCKET = 'job-proof';
 const STORAGE_REFERENCE_PREFIX = 'storage://';
 const CHAT_SIGNED_URL_TTL_SECONDS = 6 * 60 * 60;
 
@@ -47,7 +49,12 @@ function pathFromStorageValue(bucket: string, value: string): string | null {
   return pathFromPublicUrl(bucket, value);
 }
 
-export type ChatMediaBucket = 'chat-photos';
+export type ChatMediaBucket = 'chat-photos' | 'job-proof';
+
+/** R1: a completion photo or video uploaded since job-proof: shown only through a signed link. */
+export function isJobProofReference(value: string | null | undefined): value is string {
+  return !!value && value.startsWith(`${STORAGE_REFERENCE_PREFIX}${PROOF_BUCKET}/`);
+}
 
 /**
  * F5 (fix run) — ONE SIGNED URL PER OBJECT PER SESSION. A signed URL carries a
@@ -239,9 +246,9 @@ export async function uploadAvatar(userId: string, asset: ImagePickerAsset) {
 }
 
 /**
- * Upload a worker's "done" photo to Supabase Storage and return its public URL.
- * Reads the picked asset as an ArrayBuffer (works on web and native). Requires
- * the public `job-photos` bucket + storage policies (see phase6 SQL).
+ * Upload a worker's "done" photo to the private `job-proof` bucket and return
+ * its storage:// reference (R1). Reads the picked asset as an ArrayBuffer
+ * (works on web and native).
  */
 export async function uploadJobPhoto(jobId: string, asset: ImagePickerAsset) {
   const rawExt = (asset.uri.split('?')[0].split('.').pop() ?? 'jpg').toLowerCase();
@@ -249,13 +256,13 @@ export async function uploadJobPhoto(jobId: string, asset: ImagePickerAsset) {
   // A random suffix, as for postings and reviews: two photos picked in the same millisecond must not
   // land on one name, because the bucket has no UPDATE policy for the upsert's overwrite path.
   const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  return uploadAsset(BUCKET, `${jobId}/${unique}.${ext}`, asset);
+  return uploadAsset(PROOF_BUCKET, `${jobId}/${unique}.${ext}`, asset, true);
 }
 
 /**
- * Delete a job-photos file (a posting attachment, a worker completion photo,
- * or a completion video — they all live in this bucket) given the public URL
- * it was uploaded as. Used when media is removed from the picker before
+ * Delete a job-photos file (a posting attachment, or a completion file an
+ * older build uploaded) or a job-proof file (a completion photo or video, R1)
+ * given the URL or reference it was uploaded as. Used when media is removed from the picker before
  * submit, so it doesn't sit orphaned in storage forever with nothing pointing
  * at it. Requires the phase26 SQL (job-photos never had a DELETE policy
  * before).
@@ -266,11 +273,12 @@ export async function uploadJobPhoto(jobId: string, asset: ImagePickerAsset) {
  * policy refusal looks exactly like that) is an error too.
  */
 export async function deleteJobPhoto(url: string): Promise<{ error: Error | null }> {
-  const path = pathFromStorageValue(BUCKET, url);
+  const bucket = isJobProofReference(url) ? PROOF_BUCKET : BUCKET;
+  const path = pathFromStorageValue(bucket, url);
   if (!path) {
     return { error: url.startsWith(STORAGE_REFERENCE_PREFIX) ? new Error(DELETE_UNFINISHED_MESSAGE) : null };
   }
-  const { data, error } = await supabase.storage.from(BUCKET).remove([path]);
+  const { data, error } = await supabase.storage.from(bucket).remove([path]);
   if (error) return { error };
   if (!data || data.length === 0) return { error: new Error(DELETE_UNFINISHED_MESSAGE) };
   return { error: null };
@@ -392,15 +400,13 @@ export function rejectionForPickedVideo(
 }
 
 /**
- * Upload the assigned worker's completion video. Same public `job-photos`
- * bucket as their completion photos, under `{jobId}/completion/…`.
+ * Upload the assigned worker's completion video. Same private `job-proof`
+ * bucket as their completion photos (R1), under `{jobId}/completion/…`.
  *
- * phase29's job_photos_insert policy authorises a non-`postings` path whose
- * FIRST folder segment is a job the caller is the assigned worker on, and
- * phase26's delete policy scopes removal by the same rule — a `completion/`
- * segment sits below that first segment, so both already cover this path
- * exactly as written. No new bucket, no new policy, and deliberately nothing
- * loosened.
+ * job_proof_insert authorises a path whose FIRST folder segment is a job the
+ * caller is the assigned worker on while it is in progress, and
+ * job_proof_delete scopes removal by the same rule — a `completion/` segment
+ * sits below that first segment, so both cover this path as written.
  *
  * The content type is resolved from the bytes (uploadAsset) rather than trusted
  * from the picker, so an object can never be stored under a type this app
@@ -420,10 +426,10 @@ export async function uploadCompletionVideo(jobId: string, asset: ImagePickerAss
 
   const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   return uploadAsset(
-    BUCKET,
+    PROOF_BUCKET,
     `${jobId}/completion/${unique}.${ext}`,
     asset,
-    false,
+    true,
     'video'
   );
 }

@@ -1,4 +1,5 @@
 import { useModalPresence } from '../hooks/useModalPresence';
+import { useProofUri } from '../hooks/useProofUri';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -41,11 +42,13 @@ type PhotoViewerProps = {
  */
 export function PhotoViewer({
   visible,
-  uri,
+  uri: givenUri,
   onClose,
   allowShare = true,
 }: PhotoViewerProps) {
   const { palette: colors } = useThemeColors();
+  // R1: a job-proof reference is shown (and shared) through its signed link.
+  const uri = useProofUri(givenUri);
   // #64 (M-31): on screen or not — the one confirm engine never stacks a second modal on iOS.
   useModalPresence(visible);
   const styles = stylesFor(colors);

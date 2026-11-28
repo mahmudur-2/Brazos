@@ -38,7 +38,8 @@ test('B9 · a completion photo gets a name of its own, like postings and reviews
   const fn = storage.slice(storage.indexOf('export async function uploadJobPhoto('), storage.indexOf('export async function deleteJobPhoto('));
   assert.ok(fn.length > 0);
   assert.match(fn, /const unique = `\$\{Date\.now\(\)\}-\$\{Math\.random\(\)\.toString\(36\)\.slice\(2, 8\)\}`;/);
-  assert.match(fn, /return uploadAsset\(BUCKET, `\$\{jobId\}\/\$\{unique\}\.\$\{ext\}`, asset\);/);
+  // R1 (private_data): the photo goes to the private job-proof bucket as a storage:// reference.
+  assert.match(fn, /return uploadAsset\(PROOF_BUCKET, `\$\{jobId\}\/\$\{unique\}\.\$\{ext\}`, asset, true\);/);
   // The worker screen still uploads through it while the job is in progress.
   assert.match(read('screens/WorkerJobScreen.tsx'), /uploadJobPhoto\(params\.jobId, asset\)/);
 });
