@@ -364,7 +364,7 @@ select l.uid, 'cus_m3_late_' || l.k, l.k = 'done',
 from late l;
 select is(
   (select row(a.code, a.reason, a.detail, a.attempts, a.since = now() - interval '1 hour', a.finish)
-     from public.account_cleanup_attention a join late l on l.uid = a.user_id where l.k = 'old'),
+     from public.account_cleanup_attention a join late l on l.uid = a.user_id where a.code = 'cleanup_customer_open' and l.k = 'old'),
   row('cleanup_customer_open'::text,
       'A deleted account''s Stripe customer is not deleted yet. The app tries again by itself. If this line stays, delete the customer named in the detail in the Stripe dashboard. If Stripe does not show that customer, ask your developer.'::text,
       'Stripe customer cus_m3_late_old; last try: customer: 500 api_error'::text, 2, true, 'stripe'::text),
@@ -372,12 +372,13 @@ select is(
 );
 select is(
   (select row(a.detail, a.attempts, a.since = now() - interval '2 hours')
-     from public.account_cleanup_attention a join late l on l.uid = a.user_id where l.k = 'untried'),
+     from public.account_cleanup_attention a join late l on l.uid = a.user_id where a.code = 'cleanup_customer_open' and l.k = 'untried'),
   row('Stripe customer cus_m3_late_untried; last try: none recorded yet'::text, 0, true),
   '8b: A10-06: a step open 2 hours with no try yet is listed, and its detail says no try is recorded'
 );
 select is(
-  (select array_agg(l.k order by l.k) from public.account_cleanup_attention a join late l on l.uid = a.user_id),
+  (select array_agg(l.k order by l.k) from public.account_cleanup_attention a join late l on l.uid = a.user_id
+    where a.code = 'cleanup_customer_open'), -- S8 (private_data): the files lines of these rows are 512's
   array['old', 'untried'],
   '8c: A10-06: a step open 59 minutes is not listed yet, also on a row made on November 1 and opened again, and a finished row never is'
 );

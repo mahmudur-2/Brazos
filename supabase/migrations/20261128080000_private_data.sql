@@ -21,7 +21,8 @@
 --     too, and names the account and the step. record_account_cleanup (restated): finished_at still
 --     means "the customer step is done" (account_cleanup_attention reads it); while the files step is
 --     open a try counts and keeps its reason, as a failed customer try does. delete_my_account and
---     account_cleanup_guard are unchanged.
+--     account_cleanup_guard are unchanged. account_cleanup_attention (restated) also lists a files step
+--     still open an hour after the deletion (code cleanup_files_open), so it reaches the owner's list.
 -- R4a. register_push_token (restated): the last write won, so a registration of the person who signed
 --     out that landed after the next person's bound the shared phone back to her (her message previews
 --     on his phone). Now a call whose token names a session (auth.jwt() ->> 'session_id', in every
@@ -188,12 +189,48 @@ language sql
 security definer
 set search_path = public, pg_temp
 as $fn$
-  update public.account_cleanups set files_done = true where id = p_id;
+  update public.account_cleanups
+     set files_done = true,
+         last_error = case when customer_done then null else last_error end
+   where id = p_id;
 $fn$;
 revoke all on function public.record_account_files(uuid) from public, anon, authenticated;
 grant execute on function public.record_account_files(uuid) to service_role;
 comment on function public.record_account_files(uuid) is
-  'S8 R2 (private_data), service_role only (process-settlements, _shared/accountCleanup.ts): the files step of one account_cleanups row is done: the settlements timer emptied the deleted account''s avatars/<id>/ folder through the Storage API and listed it empty. record_account_cleanup, called after it in the same pass, clears the row''s last error.';
+  'S8 R2 (private_data), service_role only (process-settlements, _shared/accountCleanup.ts): the files step of one account_cleanups row is done: the settlements timer emptied the deleted account''s avatars/<id>/ folder through the Storage API and listed it empty. When the card step is done too, the row''s last error is cleared here (a record that fails after it cannot leave an old reason on a finished row).';
+
+-- The owner's view (restated: the same columns; its first part word for word): a files step still
+-- open an hour after the deletion is listed too, so the owner's Needs Attention list
+-- (admin_attention_lines) and its notice show it.
+create or replace view public.account_cleanup_attention as
+select c.id,
+       c.user_id,
+       c.step_opened_at as since,
+       'A deleted account''s Stripe customer is not deleted yet. The app tries again by itself. If this line stays, delete the customer named in the detail in the Stripe dashboard. If Stripe does not show that customer, ask your developer.'::text as reason,
+       'Stripe customer ' || coalesce(c.stripe_customer_id, 'none') || '; last try: '
+         || coalesce(c.last_error, 'none recorded yet') as detail,
+       c.attempts,
+       'cleanup_customer_open'::text as code,
+       'stripe'::text as finish
+from public.account_cleanups c
+where c.finished_at is null
+  and c.step_opened_at <= now() - interval '1 hour'
+union all
+select c.id,
+       c.user_id,
+       c.created_at as since,
+       'A deleted account''s profile photo is not removed from storage yet. The app tries again by itself. If this line stays, ask your developer.'::text as reason,
+       'Profile photo folder; last try: ' || coalesce(c.last_error, 'none recorded yet') as detail,
+       c.attempts,
+       'cleanup_files_open'::text as code,
+       'developer'::text as finish
+from public.account_cleanups c
+where not c.files_done
+  and c.created_at <= now() - interval '1 hour';
+revoke all on table public.account_cleanup_attention from public, anon, authenticated, service_role;
+grant select on table public.account_cleanup_attention to service_role;
+comment on view public.account_cleanup_attention is
+  'production-36h S1 M3, the owner''s list of deleted accounts whose cleanup is not done: select * from public.account_cleanup_attention order by since; One row per account_cleanups row not finished whose customer step has been open for 1 hour since step_opened_at (A10-06), whether or not a try ran: code cleanup_customer_open, finish stripe. S8 (private_data): and one row per row whose files step (the profile photo folder) is still open 1 hour after the deletion: code cleanup_files_open, finish developer, since created_at. The payment list''s shape: reason, one plain sentence; detail, the Stripe customer id or the photo folder and the last error (a status and a code) or none recorded yet; attempts. service_role only. payment_attention is unchanged.';
 
 -- 3. R4a: a push registration counts only from a session that is still signed in.
 create or replace function public.register_push_token(p_token text, p_platform text default 'unknown'::text)

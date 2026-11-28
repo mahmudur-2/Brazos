@@ -9,7 +9,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(46);
+select plan(49);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated, service_role;
@@ -28,6 +28,7 @@ select tests.create_user('pd.wade@brazos.test',  'Wade Worker')    as wade  \gse
 select tests.create_user('pd.bea@brazos.test',   'Bea Bidder')     as bea   \gset
 select tests.create_user('pd.stu@brazos.test',   'Stu Stranger')   as stu   \gset
 select tests.create_user('pd.dee@brazos.test',   'Dee Deleter')    as dee   \gset
+select tests.create_user('pd.ola@brazos.test',   'Ola Older')      as ola   \gset
 insert into public.jobs (client_id, title, status, assigned_worker_id) values (:'olive', 'PD running', 'in_progress', :'wade')
   returning id as j_run \gset
 insert into public.jobs (client_id, title, status, assigned_worker_id) values (:'olive', 'PD assigned', 'assigned', :'wade')
@@ -149,6 +150,26 @@ select is(
     where has_function_privilege(r, 'public.record_account_files(uuid)', 'EXECUTE')),
   'service_role',
   '2h: only the service role may record the files step'
+);
+-- A files step that stays open is the owner's to see: Ola's row (written by the runner) finished its
+-- card step 2 hours ago, but her photo folder is still not emptied.
+insert into public.account_cleanups (user_id, stripe_customer_id, customer_done, finished_at, created_at, step_opened_at, last_error)
+values (:'ola', null, true, now() - interval '2 hours', now() - interval '2 hours', now() - interval '2 hours', 'files: 1 left')
+returning id as ola_row \gset
+select is(
+  (select row(a.code, a.finish, a.reason, a.detail) from public.account_cleanup_attention a where a.id = :'ola_row'),
+  row('cleanup_files_open'::text, 'developer'::text,
+      'A deleted account''s profile photo is not removed from storage yet. The app tries again by itself. If this line stays, ask your developer.'::text,
+      'Profile photo folder; last try: files: 1 left'::text),
+  '2i: an open files step older than an hour is on the owner''s list, in its own words'
+);
+select is((select count(*) from public.admin_attention_lines() l where l.key = 'cleanup_files_open:' || :'ola_row'), 1::bigint,
+  '2j: so it reaches the owner''s Needs Attention list and its notice');
+select public.record_account_files(:'ola_row');
+select is(
+  (select row(c.last_error, (select count(*) from public.account_cleanup_attention a where a.id = c.id)) from public.account_cleanups c where c.id = :'ola_row'),
+  row(null::text, 0::bigint),
+  '2k: once the files step is recorded on a finished row, its old reason is cleared and the line goes'
 );
 
 -- ---------------------------------------------------------------------------
