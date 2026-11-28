@@ -130,8 +130,6 @@ export const PEEK_GRAB_ALPHA = 0.45;
 
 /** How far past open a finger may pull before the rubber gives. */
 export const OVERDRAG = 16;
-/** The share of the travel a release must have covered to change state. */
-export const OPEN_THRESHOLD = 0.35;
 /** A flick faster than this decides on its own, whatever it covered. */
 export const FLING_VELOCITY = 600;
 /** A release aims where the finger was HEADING: the position plus this

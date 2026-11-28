@@ -497,18 +497,6 @@ export async function fetchOffersByIds(ids: string[]) {
   };
 }
 
-/**
- * Offer count for a job, visible to any viewer — not just the poster or an
- * offerer. A direct count would silently under-report for a browsing worker
- * (job_offers SELECT RLS grants only their own row), so this goes through
- * job_offer_count(), a count-only SECURITY DEFINER RPC that exposes nothing
- * beyond the number. Root offers only, so a countered negotiation counts once.
- */
-export async function fetchOfferCount(jobId: string) {
-  const { data, error } = await supabase.rpc('job_offer_count', { p_job_id: jobId });
-  return { data: typeof data === 'number' ? data : 0, error };
-}
-
 /** Server caps the array too (phase46); mirrored so a long list is chunked
  *  here rather than coming back empty. */
 const OFFER_COUNT_BATCH = 200;

@@ -114,13 +114,3 @@ export function mapSupabaseAuthError(error: RawAuthError | null | undefined): Ph
 
   return phoneAuthError('unknown');
 }
-
-/**
- * Development-only diagnostics. Full numbers never reach a log — the last four
- * digits are enough to tell two test devices apart and are what the verify
- * screen already shows the user anyway.
- */
-export function maskPhoneForLog(phone: string): string {
-  const tail = phone.slice(-4);
-  return tail.length < 4 ? '•••' : `•••${tail}`;
-}

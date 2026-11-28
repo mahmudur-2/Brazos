@@ -23,16 +23,6 @@ const resolution = resolvePhoneAuthMode({
   dev: __DEV__,
 });
 
-export const phoneAuthMode = resolution.mode;
-
-/**
- * Set when EXPO_PUBLIC_PHONE_AUTH_MODE was rejected — most importantly, a
- * release build asking for the mock provider. Shown to the user in place of
- * the generic "not switched on yet" copy, so a misconfigured build is
- * diagnosable from the screen instead of looking like a dead button.
- */
-export const phoneAuthConfigError = resolution.configError;
-
 /** Where the signed-out entry buttons go for this build (B2): only `supabase` is live. */
 export const PHONE_ENTRY = phoneEntryRoutes(resolution.mode);
 

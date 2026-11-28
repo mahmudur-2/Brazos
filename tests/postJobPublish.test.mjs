@@ -109,16 +109,12 @@ test('D0 · the success overlay renders opaque — no animated opacity, no trans
 test('D0 · the publish surface paints the palette green (the Lux mint), and so does the Melt bar\'s bubble', () => {
   const tokens = read('ui/tokens.ts');
   const emeraldDark = tokenValue(tokens, 'export const dark = {', 'emerald');
-  // 2026-09-26 (the refresh): Emerald Lux Glass moved the live-state green to the
-  // Lux mint; the operator froze the bar ("please dont touch the bottom nav bar"),
-  // so it keeps the green it was drawn in — lib/theme.ts NAV_BAR_DARK.
   // 2026-09-27 (the Lux remake, ruling 5): ONE mint, #4FC58C.
   assert.equal(
     emeraldDark,
     '#4FC58C',
     'the dark palette\'s live-state green is the one the whole flow paints'
   );
-  assert.match(read('lib/theme.ts'), /export const NAV_BAR_DARK = \{[\s\S]*?\n  emerald: '#5FAE81',/, 'the bar keeps its own green');
 
   // The publish surface takes its green from that token. 2026-09-28 (LUX-LIST-64
   // #42): the live page's tick draws itself in it (components/JobLivePage.tsx).

@@ -57,9 +57,6 @@ function load(): ComponentType<ExpoImageProps> | null {
 /** Resolved once per process; a native module cannot appear mid-session. */
 const ExpoImage: ComponentType<ExpoImageProps> | null = load();
 
-/** Whether this binary can cross-fade. Recorded, not branched on by callers. */
-export const canTransitionImages = ExpoImage != null;
-
 /**
  * The cross-fade, in ms. Long enough to read as an arrival and short enough
  * that a scrolling list is never mid-fade by the time a row settles.

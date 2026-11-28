@@ -35,13 +35,6 @@ export type Conversation = {
   my_read_at: string | null;
 };
 
-/** The chat target a conversation row opens. */
-export function conversationTarget(c: Conversation): ChatTarget {
-  return c.job_id
-    ? { jobId: c.job_id }
-    : { directThreadId: c.direct_thread_id as string };
-}
-
 /** Stable list key for a conversation row, whichever kind it is. */
 export function conversationKey(c: Pick<Conversation, 'job_id' | 'direct_thread_id'>): string {
   return c.job_id ? `job:${c.job_id}` : `direct:${c.direct_thread_id}`;

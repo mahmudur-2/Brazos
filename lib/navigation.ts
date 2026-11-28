@@ -214,8 +214,6 @@ export type DiscoverStackParamList = {
     | undefined;
 };
 
-export type DiscoverStackNavigation = NativeStackNavigationProp<DiscoverStackParamList>;
-
 /**
  * The Home tab in WORKER mode: the job marketplace.
  *
