@@ -50,7 +50,10 @@
 -- tells the owner.
 -- S4b (Gemini review of S4, edited in place, claim n): apply_payment_event finds a transfer event's
 -- payment by the transfer recorded (2), closes a dispute created already final (11), asks back what a
--- late success received and notes no refund already covered (10, 15).
+-- late success received and notes no refund already covered (10, 15); payment_attention counts an open
+-- inquiry as undecided (3), shows the rest less the lost disputes (4), lets a known lost dispute with a
+-- refund failure reach refund_failed_before (5) and keeps a card dispute line only while something is
+-- left to decide (7).
 -- Proof: supabase/tests/508_money_still_owed.sql.
 
 begin;
@@ -584,10 +587,13 @@ create or replace view public.payment_attention as
            exists (select 1 from public.payment_disputes d where d.payment_id = p.id and d.closed_at is null) as dispute_open,
            -- S4 (Codex P3-01): the lost card disputes, and the others with no known result (open, or
            -- closed neither won, lost nor a warning), counted as A13-01 counts them (ready_wait).
+           -- S4b (Gemini claim 3): an inquiry still open has no known result either (it can still turn
+           -- into a dispute; charge.dispute.updated is not stored).
            public.payment_lost_dispute_cents(p) as lost,
            (select coalesce(sum(coalesce(d.amount_cents, p.charge_amount_cents)), 0)::integer
               from public.payment_disputes d
-             where d.payment_id = p.id and d.status not like 'warning\_%' and d.status not in ('won', 'lost')) as undecided
+             where d.payment_id = p.id and d.status not in ('won', 'lost')
+               and (d.closed_at is null or d.status not like 'warning\_%')) as undecided
       from public.payments p
      where p.provider = 'stripe' and coalesce(p.refund_cents, 0) > 0
        and p.refund_ref is null and p.status <> 'refunded'
@@ -662,12 +668,13 @@ create or replace view public.payment_attention as
         or (tw.last_error like 'transfer: %' and tw.last_error not like 'transfer: reopened %')
     union all
     -- S4 (Codex P3-01): refund_after_dispute_lost and _pending are overdue from the start and show the
-    -- rest (the refund asked less what came back), as the ready_wait arm does.
+    -- rest (the refund asked less what came back), as the ready_wait arm does. S4b (Gemini claim 4):
+    -- refund_partly_landed shows the rest too.
     select rw.id, rw.job_id, 'refund', c.v[1], c.v[2],
            s.since,
            (rw.closed or s.since < now() - interval '3 days'
             or c.v[1] in ('refund_after_dispute_lost', 'refund_after_dispute_pending')),
-           case when c.v[1] in ('refund_after_dispute_lost', 'refund_after_dispute_pending')
+           case when c.v[1] in ('refund_after_dispute_lost', 'refund_after_dispute_pending', 'refund_partly_landed')
                 then rw.refund_cents - coalesce(rw.refunded_cents, 0) - rw.lost
                 else rw.refund_cents end,
            case when c.v[1] = 'refund_retrying' then null else rw.last_error end,
@@ -690,7 +697,9 @@ create or replace view public.payment_attention as
                                   then ', other card disputes with no known result ' || rw.undecided::text
                                        || ': the app sends nothing more; wait for the bank before any refund by hand'
                                   else ': the app sends nothing more; refund the rest by hand in Stripe after checking what the customer got back' end]
-           when rw.chargeback_at is not null
+           -- S4b (Gemini claim 5): only while a dispute is open or has no known result; one known lost,
+           -- with a refund failure, is refund_failed_before's below.
+           when rw.chargeback_at is not null and (rw.dispute_open or rw.undecided > 0)
              then array[case when rw.dispute_open then 'refund_card_dispute' else 'card_dispute_unclear' end,
                         'card dispute open: no refund while the card network holds the money']
            -- M1c (A5-06, A4-05): before refund_partly_landed: the refunded total still counts a failed
@@ -822,6 +831,13 @@ create or replace view public.payment_attention as
        -- S4: the refund arm's own test (the lost card disputes count as come back).
        and not (coalesce(p.refund_cents, 0) > 0 and p.refund_ref is null
                 and coalesce(p.refunded_cents, 0) + public.payment_lost_dispute_cents(p) < p.refund_cents)
+       -- S4b (Gemini claim 7): while the payment is still held, or a dispute is open or has no known
+       -- result; a released, paid out, voided or failed payment whose disputes are all won or lost has
+       -- nothing left here (money_short names a loss after the payout).
+       and (p.status in ('held', 'partially_refunded')
+            or exists (select 1 from public.payment_disputes d
+                        where d.payment_id = p.id and d.status not in ('won', 'lost')
+                          and (d.closed_at is null or d.status not like 'warning\_%')))
     union all
     -- A held job payment on a job that never ends: still assigned or in_progress more than 7 days
     -- after its arrival window (after the hire when it has no date). The 7 days are the fallback
@@ -863,11 +879,14 @@ create or replace view public.payment_attention as
            'refunded in part outside the app (charge.refunded) while nothing was asked: the rest stays held until a person decides',
            coalesce((select min(e.received_at) from public.payment_events e
                       where e.payment_id = p.id and e.type = 'charge.refunded'), p.updated_at),
-           true, p.charge_amount_cents - coalesce(p.refunded_cents, 0), p.last_error, p.id::text
+           -- S4b (Gemini claim 4): the rest and the test count the lost card disputes too (the test is
+           -- again the refund arm's own, turned round).
+           true, greatest(p.charge_amount_cents - coalesce(p.refunded_cents, 0) - public.payment_lost_dispute_cents(p), 0),
+           p.last_error, p.id::text
       from public.payments p
      where p.provider = 'stripe' and p.status = 'partially_refunded'
        and p.release_requested_at is null and coalesce(p.transfer_cents, 0) = 0
-       and coalesce(p.refunded_cents, 0) >= coalesce(p.refund_cents, 0)
+       and coalesce(p.refunded_cents, 0) + public.payment_lost_dispute_cents(p) >= coalesce(p.refund_cents, 0)
        and not exists (select 1 from public.job_disputes d where d.job_id = p.job_id and d.status = 'open')
     union all
     -- New (A2-09, reading e): an intent cancel stamped final (record_intent_cancel stores no answer:
@@ -963,7 +982,7 @@ create or replace view public.payment_attention as
 revoke all on table public.payment_attention from public, anon, authenticated, service_role;
 grant select on table public.payment_attention to service_role;
 comment on view public.payment_attention is
-  'Money rule 4, the owner''s one query: select * from public.payment_attention order by since; Every payment the system will not move by itself, and every automatic task that needs a person, one line per reason. reason: the plain sentence of code (payment_attention_codes); detail: the technical text for a developer; code: a key that does not change for one kind of line; ref: the id of the thing the line is about (the payment, a refund, a transfer, a dispute, an event, cron:<job>, task:<name> or vault:<secret>); finish: app, stripe, bank, worker, wait or developer. Lines: transfers and refunds asked for and not ready (stopped, 23 hours without an answer, a reversal park, a card dispute, an issue report, another amount, a status, more than is left, the payee gone, Stripe reviewing the payee, no payout account, a low balance, no payment intent), rows retrying with an error, refunds sent and not confirmed, one line per payment for the refunds the provider failed until resolve_refund_failure records how they were arranged, money short, partial reversals, card disputes still open, lost or closed unclear, a reversal under an open card dispute, a tip for a worker who is gone, held job payments on jobs still assigned or in_progress 7 days after their date (or hire), held job payments on cancelled jobs directed nowhere (attention_plain), a charge refunded in part outside the app with the rest held, an intent cancel never confirmed after 1 hour, open issue reports (overdue after 2 business days, America/New_York), webhook events that could not be applied or were never applied after 1 hour, and the system lines (a timer missing or failing, a task late, a Vault secret missing, pushes stuck for 15 minutes), and (money_timers, payment_attention_more) a task expected and never reported. service_role only. S4 (20261128030000): every test of a refunded total below the refund asked counts the lost card disputes too (payment_lost_dispute_cents); a refund asked under a dispute lost for part of the charge is refund_after_dispute_lost (refund_after_dispute_pending while another dispute has no known result), overdue, for the refund asked less what came back, since the first lost close; a payment asking nothing with a lost dispute is card_dispute_lost.';
+  'Money rule 4, the owner''s one query: select * from public.payment_attention order by since; Every payment the system will not move by itself, and every automatic task that needs a person, one line per reason. reason: the plain sentence of code (payment_attention_codes); detail: the technical text for a developer; code: a key that does not change for one kind of line; ref: the id of the thing the line is about (the payment, a refund, a transfer, a dispute, an event, cron:<job>, task:<name> or vault:<secret>); finish: app, stripe, bank, worker, wait or developer. Lines: transfers and refunds asked for and not ready (stopped, 23 hours without an answer, a reversal park, a card dispute, an issue report, another amount, a status, more than is left, the payee gone, Stripe reviewing the payee, no payout account, a low balance, no payment intent), rows retrying with an error, refunds sent and not confirmed, one line per payment for the refunds the provider failed until resolve_refund_failure records how they were arranged, money short, partial reversals, card disputes still open, lost or closed unclear, a reversal under an open card dispute, a tip for a worker who is gone, held job payments on jobs still assigned or in_progress 7 days after their date (or hire), held job payments on cancelled jobs directed nowhere (attention_plain), a charge refunded in part outside the app with the rest held, an intent cancel never confirmed after 1 hour, open issue reports (overdue after 2 business days, America/New_York), webhook events that could not be applied or were never applied after 1 hour, and the system lines (a timer missing or failing, a task late, a Vault secret missing, pushes stuck for 15 minutes), and (money_timers, payment_attention_more) a task expected and never reported. service_role only. S4 (20261128030000): every test of a refunded total below the refund asked counts the lost card disputes too (payment_lost_dispute_cents); a refund asked under a dispute lost for part of the charge is refund_after_dispute_lost (refund_after_dispute_pending while another dispute has no known result), overdue, for the refund asked less what came back, since the first lost close; a payment asking nothing with a lost dispute is card_dispute_lost. S4b (Gemini review of S4): an inquiry still open has no known result (refund_after_dispute_pending); a refund asked under a dispute known lost, with a refund failure, is refund_failed_before; refund_partly_landed and refund_outside_app show the rest less the lost disputes too; a card dispute line stays only while the payment is held or partially refunded, or a dispute is open or has no known result.';
 
 -- ---------------------------------------------------------------------------
 -- 7. refund_on_no_show_withdrawn(), replaced from 20261108000000_lean_v1.sql. Same signature,

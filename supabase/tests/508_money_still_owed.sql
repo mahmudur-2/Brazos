@@ -18,7 +18,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(29);
+select plan(33);
 
 select tests.create_user('s4.customer@brazos.test', 'Sia Customer') as c1 \gset
 select tests.create_user('s4.worker@brazos.test',   'Sol Worker')   as w1 \gset
@@ -228,8 +228,8 @@ select tests.s4_succeeded('evt_s4_h2', :'ph');
 select is(tests.s4_state(:'ph'), 'voided/' || :ch || '/funded_after_void',
   'H1: the late charge asks the whole charge back, though 1,000 came back by hand first (was: 1,000)');
 select is(tests.s4_lines(:'ph') || ' | ' || (select public.payment_refund_owed(p)::text from public.payments p where p.id = :'ph'),
-  'refund_partly_landed/' || :ch || ' | true',
-  'H2: the owner''s list says finish the refund in Stripe, and it is owed');
+  'refund_partly_landed/' || (:ch - 1000)::text || ' | true',
+  'H2: the owner''s list says finish the refund in Stripe, for the rest (S4b, Gemini claim 4: was the whole charge), and it is owed');
 select is(tests.s4_blocks(:'c1', :'jh'),
   'payment_outgoing|Payment you sent|Your refund for this payment has not reached your card yet.',
   'H3: the customer waits for the rest');
@@ -257,8 +257,8 @@ select public.withdraw_job_dispute(:'dn');
 select tests.clear_auth();
 select is(tests.s4_state(:'pn'), 'partially_refunded/' || :cn || '/no_show_withdrawn',
   'W1: the claim is withdrawn: the whole charge is asked back, though 1,000 came back by hand (was: 1,000)');
-select is(tests.s4_lines(:'pn'), 'refund_partly_landed/' || :cn,
-  'W2: the owner''s list says finish the refund in Stripe (was: refund_outside_app, for the developer)');
+select is(tests.s4_lines(:'pn'), 'refund_partly_landed/' || (:cn - 1000)::text,
+  'W2: the owner''s list says finish the refund in Stripe (was: refund_outside_app, for the developer), for the rest (S4b, Gemini claim 4: was the whole charge)');
 select tests.s4_hire('S4-W3 no-show', :'c1', :'w1', true) as jn3 \gset
 select tests.test_fund_job(:'jn3') as pn3 \gset
 select tests.authenticate_as(:'w1');
@@ -361,6 +361,52 @@ select tests.s4_refunded('evt_s4_g15b', :'pg15', (select charge_amount_cents fro
 select tests.s4_succeeded('evt_s4_g15c', :'pg15');
 select is((select coalesce(last_error, '<none>') from public.payments where id = :'pg15'), 'job cancelled before funding',
   'G15: the charge was already refunded in full: the cancel''s note stays, no "refunding in full" (was: written)');
+
+-- G3: a dispute lost for 1,000 of a refund asked, then an inquiry still open: wait for the bank.
+select tests.s4_hire('S4-G3 lost, then an inquiry', :'c1', :'w1') as jg3 \gset
+select tests.test_fund_job(:'jg3') as pg3 \gset
+select charge_amount_cents as cg3 from public.payments where id = :'pg3' \gset
+select tests.authenticate_as(:'w1');
+select public.cancel_job(:'jg3', 'worker_cancelled');
+select tests.clear_auth();
+select tests.s4_dispute('evt_s4_g3a', 'charge.dispute.created', :'pg3', 'dp_s4_g3a', 'needs_response', 1000);
+select tests.s4_dispute('evt_s4_g3b', 'charge.dispute.closed', :'pg3', 'dp_s4_g3a', 'lost', 1000);
+select tests.s4_dispute('evt_s4_g3c', 'charge.dispute.created', :'pg3', 'dp_s4_g3b', 'warning_needs_response', 1500);
+select is(tests.s4_lines(:'pg3'), 'refund_after_dispute_pending/' || (:cg3 - 1000)::text,
+  'G3: an open inquiry has no known result: do not refund by hand yet (was: refund the rest by hand)');
+
+-- G4: a dispute lost for 1,000 of a held charge, then 1,000 refunded by hand: the rest is 2,000 less.
+select tests.s4_hire('S4-G4 lost, then a hand refund', :'c1', :'w1') as jg4 \gset
+select tests.test_fund_job(:'jg4') as pg4 \gset
+select charge_amount_cents as cg4 from public.payments where id = :'pg4' \gset
+select tests.s4_dispute('evt_s4_g4a', 'charge.dispute.created', :'pg4', 'dp_s4_g4', 'needs_response', 1000);
+select tests.s4_dispute('evt_s4_g4b', 'charge.dispute.closed', :'pg4', 'dp_s4_g4', 'lost', 1000);
+select tests.s4_refunded('evt_s4_g4c', :'pg4', 1000);
+select is(tests.s4_lines(:'pg4'), 'card_dispute_lost/1000,refund_outside_app/' || (:cg4 - 2000)::text,
+  'G4: the rest held after a lost dispute and a hand refund counts both (was: the charge less the hand refund only)');
+
+-- G5: a dispute lost for 1,000 of a refund asked, then a hand refund failed: the failure's line.
+select tests.s4_hire('S4-G5 lost, then a failed refund', :'c1', :'w1') as jg5 \gset
+select tests.test_fund_job(:'jg5') as pg5 \gset
+select charge_amount_cents as cg5 from public.payments where id = :'pg5' \gset
+select tests.authenticate_as(:'w1');
+select public.cancel_job(:'jg5', 'worker_cancelled');
+select tests.clear_auth();
+select tests.s4_dispute('evt_s4_g5a', 'charge.dispute.created', :'pg5', 'dp_s4_g5', 'needs_response', 1000);
+select tests.s4_dispute('evt_s4_g5b', 'charge.dispute.closed', :'pg5', 'dp_s4_g5', 'lost', 1000);
+select tests.s4_event('evt_s4_g5c', 'refund.failed', jsonb_build_object(
+  'id', 're_s4_g5', 'object', 'refund', 'amount', 2000, 'status', 'failed', 'failure_reason', 'expired_or_canceled_card',
+  'payment_intent', (select provider_ref from public.payments where id = :'pg5'), 'metadata', '{}'::jsonb));
+select is(tests.s4_lines(:'pg5'), 'refund_failed_before/' || :cg5 || ',refund_failed_dispute_lost/2000',
+  'G5: the dispute is known lost, and a refund failed: refund_failed_before (was: card_dispute_unclear, "cannot tell who kept the money")');
+
+-- G7 (c): a dispute lost for 1,000 after the payout: the loss is money_short's, no card dispute line stays.
+select tests.s4_hire('S4-G7c paid, then part lost', :'c1', :'w1') as jg7c \gset
+select tests.s4_paid(:'jg7c', :'w1') as pg7c \gset
+select tests.s4_dispute('evt_s4_g7ca', 'charge.dispute.created', :'pg7c', 'dp_s4_g7c', 'needs_response', 1000);
+select tests.s4_dispute('evt_s4_g7cb', 'charge.dispute.closed', :'pg7c', 'dp_s4_g7c', 'lost', 1000);
+select is(tests.s4_lines(:'pg7c'), 'money_short/' || (select m.short_cents from public.payment_money m where m.payment_id = :'pg7c'),
+  'G7c: released, part lost: only money_short (was: also card_dispute_lost, for good)');
 
 -- ---------------------------------------------------------------------------
 -- Z. The helper.
