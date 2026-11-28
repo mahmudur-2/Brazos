@@ -3,7 +3,8 @@
 // A4-02), executed under node against a stubbed fetch that plays PostgREST and Stripe. What must
 // stay true: a Stripe customer is gone for ever once deleted, so the pass deletes only the customer
 // its claimed row names, and it makes no other request: no file removal, nothing toward a payout
-// account, even when a claimed row carries more fields; the step is safe to repeat; an answer that
+// account, even when a claimed row carries more fields (S8 R2: the one file request is the deleted
+// account's own avatars/<id>/ folder, below); the step is safe to repeat; an answer that
 // throws, is cut, empty or not JSON is no answer (never done, never refused); mayStart is asked before
 // each Stripe request, and a request it refuses leaves its step not done; it records a step, a status
 // and a code only, logs one fixed line (no secret, no Stripe id) only when the claim, a record or the
@@ -31,10 +32,15 @@ const SUPABASE = 'https://proj.supabase.test';
 const SERVICE = { apikey: 'service-key-not-real', Authorization: 'Bearer service-key-not-real', 'Content-Type': 'application/json' };
 const STRIPE_KEY = 'sk_test_not_real';
 const CUS = 'cus_Dana';
+const USER = '00000000-0000-4000-8000-0000000000d1';
+// S8 R2: the claim also names the account and whether its files step is done. The tests of the
+// customer step below take a row whose files step is done.
 const ROW = {
   id: '00000000-0000-4000-8000-0000000000c1',
+  user_id: USER,
   stripe_customer_id: CUS,
   customer_done: false,
+  files_done: true,
 };
 
 const json = (body, status = 200) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
@@ -47,6 +53,9 @@ function world(overrides = {}) {
   const answers = {
     claim: () => json([ROW]),
     record: () => json(''),
+    files: () => json(''),
+    list: () => json([]),
+    remove: () => json([]),
     customer: () => json({ id: CUS, object: 'customer', deleted: true }),
     // The READ (GET) of the same customer; asked only after the DELETE answered an error.
     read: () => json({ id: CUS, object: 'customer', deleted: true }),
@@ -61,6 +70,9 @@ function world(overrides = {}) {
     const key =
       url === `${SUPABASE}/rest/v1/rpc/claim_account_cleanups` ? 'claim'
       : url === `${SUPABASE}/rest/v1/rpc/record_account_cleanup` ? 'record'
+      : url === `${SUPABASE}/rest/v1/rpc/record_account_files` ? 'files'
+      : url === `${SUPABASE}/storage/v1/object/list/avatars` && method === 'POST' ? 'list'
+      : url === `${SUPABASE}/storage/v1/object/avatars` && method === 'DELETE' ? 'remove'
       : url === `https://api.stripe.com/v1/customers/${CUS}` && method === 'DELETE' ? 'customer'
       : url === `https://api.stripe.com/v1/customers/${CUS}` && method === 'GET' ? 'read'
       : 'unknown';
@@ -96,10 +108,12 @@ test('one exported function, one import: the shared test of a deleted customer (
   assert.equal(source.match(/^export /gm).length, 1);
 });
 
-test('no file removal and no payout account request in the source: one Stripe path, the customer', () => {
-  assert.doesNotMatch(source, /storage\/v1|\/v2\/core\/accounts|\/v1\/balance|\/close\b|Stripe-Account|Stripe-Version/);
+test('no payout account request in the source: one Stripe path, the customer; one storage bucket, avatars (S8 R2)', () => {
+  assert.doesNotMatch(source, /\/v2\/core\/accounts|\/v1\/balance|\/close\b|Stripe-Account|Stripe-Version/);
   assert.deepEqual([...new Set(source.match(/https:\/\/[a-z.]+/g))], ['https://api.stripe.com']);
-  assert.deepEqual([...new Set(source.match(/\/v1\/[a-z_]+/g))].sort(), ['/v1/customers', '/v1/rpc']);
+  assert.deepEqual([...new Set(source.match(/\/v1\/[a-z_]+/g))].sort(), ['/v1/customers', '/v1/object', '/v1/rpc']);
+  assert.match(source, /const AVATARS = 'avatars';/);
+  assert.equal(source.split('/storage/v1/object/').length - 1, 2, 'two storage requests: the list and the removal');
 });
 
 test('the whole path: the customer, one record, nothing else', async () => {
@@ -118,7 +132,7 @@ test('the whole path: the customer, one record, nothing else', async () => {
   }
   // A claimed row that carries a file list or a payout account id still gets the customer step only.
   const extra = await run(world({ claim: () => json([{
-    ...ROW, files: [{ bucket: 'avatars', name: 'u1/avatar.jpg' }], files_done: false,
+    ...ROW, files: [{ bucket: 'other', name: 'u1/x.jpg' }],
     stripe_account_id: 'acct_1Dana', account_done: false, account_may_close: true,
   }]) }));
   assert.deepEqual(keys(extra), ['claim', 'customer', 'record']);
@@ -276,4 +290,45 @@ test('decision 12: the settlement run calls the pass once, after its money passe
   assert.ok(at > loopEnd, 'after the pass loop has ended');
   assert.ok(report > at, 'before the report');
   assert.equal(source.split('rpc({ p_limit: 1 })').length - 1, 1, 'the claim asks for one row');
+});
+
+// ---------------------------------------------------------------------------
+// S8 R2: the files step. The deleted account's own avatars/<id>/ folder is listed, emptied and
+// listed again; only an empty folder is done (record_account_files), and only then may the row finish.
+// ---------------------------------------------------------------------------
+const FILES_OPEN = { ...ROW, files_done: false };
+const files = (calls) => calls.filter((c) => c.key === 'files').map((c) => c.body);
+
+test('R2: the files step empties the account\'s avatar folder, sees it empty, then records it done', async () => {
+  let listed = 0;
+  const calls = await run(world({
+    claim: () => json([FILES_OPEN]),
+    list: () => json((listed += 1) === 1 ? [{ name: 'avatar.jpg', id: 'o1' }, { name: 'avatar.png', id: 'o2' }] : []),
+  }));
+  assert.deepEqual(keys(calls), ['claim', 'list', 'remove', 'list', 'files', 'customer', 'record']);
+  assert.deepEqual(calls[1].body, { prefix: USER, limit: 100, offset: 0 });
+  assert.deepEqual(calls[1].headers, { ...SERVICE, 'Content-Type': 'application/json' });
+  assert.deepEqual(calls[2].body, { prefixes: [`${USER}/avatar.jpg`, `${USER}/avatar.png`] });
+  assert.deepEqual(files(calls), [{ p_id: ROW.id }]);
+  assert.deepEqual(recorded(calls), [{ p_id: ROW.id, p_customer: true, p_error: null }]);
+  // An empty folder is done at once: nothing to remove.
+  const empty = await run(world({ claim: () => json([FILES_OPEN]) }));
+  assert.deepEqual(keys(empty), ['claim', 'list', 'files', 'customer', 'record']);
+});
+
+test('R2: a file still there, no answer or no time leaves the files step open, with its reason on the row', async () => {
+  const left = await run(world({ claim: () => json([FILES_OPEN]), list: () => json([{ name: 'avatar.jpg', id: 'o1' }]) }));
+  assert.deepEqual(keys(left), ['claim', 'list', 'remove', 'list', 'customer', 'record']);
+  assert.deepEqual(recorded(left), [{ p_id: ROW.id, p_customer: true, p_error: 'files: 1 left' }]);
+  for (const list of [() => { throw new Error('reset'); }, () => json('', 500), () => json({ error: 'x' })]) {
+    const none = await run(world({ claim: () => json([FILES_OPEN]), list }));
+    assert.deepEqual(files(none), []);
+    assert.deepEqual(recorded(none), [{ p_id: ROW.id, p_customer: true, p_error: 'files: no answer' }]);
+  }
+  const notSaved = await run(world({ claim: () => json([FILES_OPEN]), files: () => json('', 500) }));
+  assert.deepEqual(recorded(notSaved), [{ p_id: ROW.id, p_customer: true, p_error: 'files: not recorded (500)' }]);
+  // mayStart: the claim, the row, the list; then no more time.
+  const late = await run(world({ claim: () => json([FILES_OPEN]) }), (() => { let n = 0; return () => (n += 1) <= 3; })());
+  assert.deepEqual(keys(late), ['claim', 'list', 'record']);
+  assert.deepEqual(recorded(late), [{ p_id: ROW.id, p_customer: false, p_error: 'files: out of time; customer: out of time' }]);
 });

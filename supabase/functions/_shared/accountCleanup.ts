@@ -1,7 +1,8 @@
 // production-36h S1, M3 (plan section 4B): the account cleanup pass. After delete_my_account, one
 // account_cleanups row records what still has to go: the account's Stripe customer (every saved card
-// goes with it). This pass makes no other request: it removes no file and never touches a payout
-// account, which stays in payment_accounts so a payment still owed to the person reaches it.
+// goes with it) and (S8 R2, private_data) the files of its own avatars/<id>/ folder. This pass makes
+// no other request: it removes no other file and never touches a payout account, which stays in
+// payment_accounts so a payment still owed to the person reaches it.
 // process-settlements calls this pass once per run (S1 decision 12), after its money passes and
 // before its report, and only while the claim, two Stripe requests and the record fit in the run
 // (fits(run, 4)); it is never one of the passes that take turns. One import, the plain-JavaScript test
@@ -9,8 +10,11 @@
 // tests/accountCleanup.test.mjs runs it under node.
 //
 // Per run: one claim (claim_account_cleanups, at most 1 row, leased for 10 minutes), then per
-// row the customer step if it is not done yet, then one record (record_account_cleanup, which keeps a
-// done step done).
+// row the files step if it is not done yet, then the customer step if it is not done yet, then one
+// record (record_account_cleanup, which keeps a done step done).
+//   - files (S8 R2): the Storage API lists avatars/<account>/, removes what is there and lists it
+//     again; only an empty list is done, recorded at once by record_account_files. Every other answer
+//     leaves the step open, and the row's record carries its reason ("files: ...").
 //   - customer (A11-10, the 404 rule): DELETE /v1/customers/<id>. The step is done only when
 //     (i) the DELETE answers success with deleted: true and the same id, or
 //     (ii) the DELETE answers an error, and a READ (GET /v1/customers/<id>) with the same key answers
@@ -55,14 +59,17 @@ interface CleanupRun {
 
 interface ClaimedRow {
   id: string;
+  user_id: string;
   stripe_customer_id: string | null;
   customer_done: boolean;
+  files_done: boolean;
 }
 
 type Answer = { status: number; body: unknown } | null;
 type Fields = Record<string, unknown>;
 
 const STRIPE_API = 'https://api.stripe.com';
+const AVATARS = 'avatars';
 
 /** The whole body parsed, or null: no answer. */
 async function answerOf(run: CleanupRun, url: string, init: RequestInit): Promise<Answer> {
@@ -123,6 +130,38 @@ async function deleteCustomer(run: CleanupRun, id: string): Promise<string | nul
   return `${said}; read: ${read.status} ${read.status === 200 ? 'not deleted' : codeOf(read.body)}`;
 }
 
+/** S8 R2: the names in the account's avatar folder, or null (no answer), or 'late'. */
+async function avatarFiles(run: CleanupRun, userId: string): Promise<string[] | null | 'late'> {
+  if (!run.mayStart()) return 'late';
+  const a = await answerOf(run, `${run.supabaseUrl}/storage/v1/object/list/${AVATARS}`, {
+    method: 'POST',
+    headers: { ...run.serviceHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prefix: userId, limit: 100, offset: 0 }),
+  });
+  if (a === null || a.status !== 200 || !Array.isArray(a.body)) return null;
+  return (a.body as Fields[]).map((f) => `${userId}/${String(f?.name)}`);
+}
+
+/** S8 R2: the files step. Null when done and recorded; else its reason. */
+async function removeFiles(run: CleanupRun, rpc: (args: Fields) => RequestInit, row: ClaimedRow): Promise<string | null> {
+  let files = await avatarFiles(run, row.user_id);
+  if (Array.isArray(files) && files.length > 0) {
+    if (!run.mayStart()) return 'files: out of time';
+    await statusOf(run, `${run.supabaseUrl}/storage/v1/object/${AVATARS}`, {
+      method: 'DELETE',
+      headers: { ...run.serviceHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prefixes: files }),
+    });
+    files = await avatarFiles(run, row.user_id);
+  }
+  if (files === 'late') return 'files: out of time';
+  if (files === null) return 'files: no answer';
+  if (files.length > 0) return `files: ${files.length} left`;
+  if (!run.mayStart()) return 'files: out of time';
+  const saved = await statusOf(run, `${run.supabaseUrl}/rest/v1/rpc/record_account_files`, rpc({ p_id: row.id }));
+  return saved !== null && saved >= 200 && saved <= 299 ? null : `files: not recorded (${saved ?? 'no answer'})`;
+}
+
 /**
  * The pass. Resolves when done or out of time, with the pass's own failures, each one fixed line (a
  * failed claim, a result that was not saved, a fault; none when there was none); never rejects.
@@ -148,12 +187,13 @@ export async function runAccountCleanups(run: CleanupRun): Promise<string[]> {
 
     for (const row of claim.body as ClaimedRow[]) {
       if (!run.mayStart()) return failures;
+      const files = row.files_done ? null : await removeFiles(run, rpc, row);
       const customer = row.customer_done || row.stripe_customer_id === null
         ? null : await deleteCustomer(run, row.stripe_customer_id);
       const saved = await statusOf(run, `${run.supabaseUrl}/rest/v1/rpc/record_account_cleanup`, rpc({
         p_id: row.id,
         p_customer: customer === null,
-        p_error: customer,
+        p_error: [files, customer].filter((reason) => reason !== null).join('; ') || null,
       }));
       if (saved === null || saved < 200 || saved > 299) {
         failed(`account cleanup: a row's result was not saved (${saved ?? 'no answer'})`);

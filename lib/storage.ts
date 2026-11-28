@@ -246,6 +246,19 @@ export async function uploadAvatar(userId: string, asset: ImagePickerAsset) {
 }
 
 /**
+ * R2 (20261128080000_private_data.sql): remove every file of the person's own
+ * avatars/<id>/ folder ("Remove Photo"; an older upload of another kind is one
+ * more file there). An empty folder sends no removal.
+ */
+export async function removeAvatarFiles(userId: string): Promise<{ error: Error | null }> {
+  const { data, error } = await supabase.storage.from(AVATAR_BUCKET).list(userId);
+  if (error || !data) return { error: error ?? new Error(DELETE_UNFINISHED_MESSAGE) };
+  if (data.length === 0) return { error: null };
+  const removed = await supabase.storage.from(AVATAR_BUCKET).remove(data.map((file) => `${userId}/${file.name}`));
+  return { error: removed.error };
+}
+
+/**
  * Upload a worker's "done" photo to the private `job-proof` bucket and return
  * its storage:// reference (R1). Reads the picked asset as an ArrayBuffer
  * (works on web and native).

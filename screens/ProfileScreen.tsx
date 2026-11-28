@@ -53,7 +53,8 @@ import { fetchWorkerServices } from '../lib/services';
 import { fetchWorkerJobStats, updateProfile, type CategoryStat } from '../lib/profiles';
 import { useMode } from '../modes/ModeProvider';
 import { ModeSwitchRow } from '../components/ModeSwitchRow';
-import { uploadAvatar } from '../lib/storage';
+import { removeAvatarFiles, uploadAvatar } from '../lib/storage';
+import { Sentry } from '../lib/observability/sentry';
 import { PICKER_MEDIA_OPTIONS } from '../lib/pickerOptions';
 import { uploadErrorMessage } from '../lib/uploadRules';
 import type { ThemePreference } from '../lib/themePreference';
@@ -488,6 +489,10 @@ export function ProfileScreen() {
       return;
     }
     if (data) setProfile(data);
+    // R2: the file itself goes too; a failure is logged, never shown (the profile no longer names it).
+    void removeAvatarFiles(user.id).then(({ error: removeError }) => {
+      if (removeError) Sentry?.captureException(removeError, { extra: { site: 'ProfileScreen.removeAvatar' } });
+    });
   }
 
   async function handleCancel(): Promise<boolean> {

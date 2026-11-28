@@ -14,6 +14,7 @@ export type Database = {
           attempts: number
           created_at: string
           customer_done: boolean
+          files_done: boolean
           finished_at: string | null
           id: string
           last_error: string | null
@@ -26,6 +27,7 @@ export type Database = {
           attempts?: number
           created_at?: string
           customer_done?: boolean
+          files_done?: boolean
           finished_at?: string | null
           id?: string
           last_error?: string | null
@@ -38,6 +40,7 @@ export type Database = {
           attempts?: number
           created_at?: string
           customer_done?: boolean
+          files_done?: boolean
           finished_at?: string | null
           id?: string
           last_error?: string | null
@@ -3970,8 +3973,10 @@ export type Database = {
         Args: { p_limit: number }
         Returns: {
           customer_done: boolean
+          files_done: boolean
           id: string
           stripe_customer_id: string
+          user_id: string
         }[]
       }
       claim_notification_batch: {
@@ -4849,6 +4854,7 @@ export type Database = {
         Args: { p_customer: boolean; p_error: string; p_id: string }
         Returns: undefined
       }
+      record_account_files: { Args: { p_id: string }; Returns: undefined }
       record_event_scan: {
         Args: { p_read_from: number; p_window_from: number }
         Returns: boolean

@@ -392,8 +392,9 @@ insert into access_pins values
   ('public.payment_unsettled_for(public.payments,uuid)',                    '5e367ffe5dba2785890a548c60a9716b'),
   ('public.account_deletion_blockers()',                                    'd484162741a4ec3c6c6611c7ba938756'),
   ('public.delete_my_account()',                                            '6b2f3f2edf774b58a360230e77721262'),
-  ('public.claim_account_cleanups(integer)',                                '38c19cbd9e08d261f9634b28101e0ab8'),
-  ('public.record_account_cleanup(uuid,boolean,text)',                      'd50d86621a0ecfb4f36cd339b921aa68'),
+  -- S8 R2 (private_data) restates these two (the files step), pinned here from that file on.
+  ('public.claim_account_cleanups(integer)',                                '76f58df726d807acd166347dd192beb6'),
+  ('public.record_account_cleanup(uuid,boolean,text)',                      'eda2a3015024502da357ba5e77b1170c'),
   ('public.set_payment_customer(uuid,text)',                                '016debb8b327dbd955633cb2695c635a'),
   -- O1 (job_work_starts, admin_attention): the recorder, the list, the decision and the notice timer.
   ('public.record_job_work_start()',                                        'f0f18115bbad15b8592396b962d8038c'),

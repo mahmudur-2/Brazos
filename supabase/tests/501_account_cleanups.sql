@@ -175,13 +175,13 @@ select is(
 select is(
   (select string_agg(column_name::text, ',' order by ordinal_position) from information_schema.columns
     where table_schema = 'public' and table_name = 'account_cleanups'),
-  'id,user_id,stripe_customer_id,customer_done,attempts,next_attempt_at,last_error,created_at,step_opened_at,finished_at',
-  '3c: (b) a cleanup row has no file list and no payout account (A10-03 added step_opened_at, when the step was last opened)'
+  'id,user_id,stripe_customer_id,customer_done,attempts,next_attempt_at,last_error,created_at,step_opened_at,finished_at,files_done',
+  '3c: (b) a cleanup row has no file list and no payout account (A10-03 added step_opened_at, when the step was last opened; S8 R2 private_data added files_done, its avatar folder emptied)'
 );
 select is(
   pg_get_function_result('public.claim_account_cleanups(integer)'::regprocedure),
-  'TABLE(id uuid, stripe_customer_id text, customer_done boolean)',
-  '3d: (b) the claim hands the timer the customer step only'
+  'TABLE(id uuid, user_id uuid, stripe_customer_id text, customer_done boolean, files_done boolean)',
+  '3d: (b) the claim hands the timer the customer step and (S8 R2) the account whose avatar folder the files step empties'
 );
 
 -- ---------------------------------------------------------------------------
@@ -200,6 +200,8 @@ select is(
   row(false, 2, 'customer: no answer'::text),
   '4b: (c) a second failed try counts again and keeps the step open'
 );
+-- S8 R2 (private_data): her files step is done first, so the customer step below finishes the row.
+select public.record_account_files(:'dana_row');
 select public.record_account_cleanup(:'dana_row', true, null);
 select is(
   (select row(c.customer_done, c.finished_at = now(), c.last_error, c.attempts, pa.stripe_customer_id, pa.stripe_account_id is not null)

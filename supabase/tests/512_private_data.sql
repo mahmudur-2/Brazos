@@ -9,7 +9,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(9);
+select plan(17);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated, service_role;
@@ -18,11 +18,12 @@ select tests.create_user('pd.olive@brazos.test', 'Olive Owner')    as olive \gse
 select tests.create_user('pd.wade@brazos.test',  'Wade Worker')    as wade  \gset
 select tests.create_user('pd.bea@brazos.test',   'Bea Bidder')     as bea   \gset
 select tests.create_user('pd.stu@brazos.test',   'Stu Stranger')   as stu   \gset
+select tests.create_user('pd.dee@brazos.test',   'Dee Deleter')    as dee   \gset
 insert into public.jobs (client_id, title, status, assigned_worker_id) values (:'olive', 'PD running', 'in_progress', :'wade')
   returning id as j_run \gset
 insert into public.jobs (client_id, title, status, assigned_worker_id) values (:'olive', 'PD assigned', 'assigned', :'wade')
   returning id as j_asg \gset
-insert into fx values ('olive', :'olive'), ('wade', :'wade'), ('bea', :'bea'), ('stu', :'stu'),
+insert into fx values ('olive', :'olive'), ('wade', :'wade'), ('bea', :'bea'), ('stu', :'stu'), ('dee', :'dee'),
   ('j_run', :'j_run'), ('j_asg', :'j_asg');
 -- Bea's losing bid keeps the job row readable to her (jobs_select_offer_party).
 insert into public.job_offers (id, job_id, offer_type, root_offer_id, customer_id, worker_id, author_id, amount_cents)
@@ -68,6 +69,55 @@ select is((select count(*) from d), 1::bigint,
   '1i: the hired worker removes his proof while the job is in progress (a photo taken back before "Mark Complete")');
 select set_config('storage.allow_delete_query', 'false', true);
 select tests.clear_auth();
+
+-- ---------------------------------------------------------------------------
+-- 2. R2: a person can remove their own profile photo, and a deleted account's photos are removed by
+--    the settlements timer (the files step of account_cleanups; the Storage API call itself is
+--    tests/accountCleanup.test.mjs). The photo files are fixture rows placed by the runner.
+-- ---------------------------------------------------------------------------
+insert into storage.objects (bucket_id, name) values ('avatars', :'olive' || '/avatar.jpg'), ('avatars', :'dee' || '/avatar.jpg');
+select set_config('storage.allow_delete_query', 'true', true);
+select tests.authenticate_as(:'stu');
+with d as (delete from storage.objects where bucket_id = 'avatars' and name = (select v from fx where k = 'olive') || '/avatar.jpg' returning 1)
+select is((select count(*) from d), 0::bigint, '2a: a stranger cannot remove another person''s profile photo (guard)');
+select tests.authenticate_as(:'olive');
+with d as (delete from storage.objects where bucket_id = 'avatars' and name = (select v from fx where k = 'olive') || '/avatar.jpg' returning 1)
+select is((select count(*) from d), 1::bigint, '2b: a person removes her own profile photo ("Remove Photo")');
+select set_config('storage.allow_delete_query', 'false', true);
+
+select tests.authenticate_as(:'dee');
+select lives_ok($$ select public.delete_my_account() $$, '2c: Dee, with a profile photo and no card, deletes her account (guard)');
+select tests.clear_auth();
+select id as dee_row from public.account_cleanups where user_id = :'dee' \gset
+select is(
+  (select row(c.user_id, c.customer_done, c.files_done) from public.claim_account_cleanups(10) c where c.id = :'dee_row'),
+  row(:'dee'::uuid, true, false),
+  '2d: the claim hands the timer her row: the account, no card to remove, her files not yet removed'
+);
+select public.record_account_cleanup(:'dee_row', true, 'files: no answer');
+select is(
+  (select row(c.files_done, c.attempts, c.last_error, c.next_attempt_at > now()) from public.account_cleanups c where c.id = :'dee_row'),
+  row(false, 1, 'files: no answer'::text, true),
+  '2e: while her files are not removed the row stays open: one more try, the reason kept'
+);
+select public.record_account_files(:'dee_row');
+select public.record_account_cleanup(:'dee_row', true, null);
+select is(
+  (select row(c.files_done, c.finished_at is not null, c.last_error) from public.account_cleanups c where c.id = :'dee_row'),
+  row(true, true, null::text),
+  '2f: her files removed and recorded: the row is finished'
+);
+select is(
+  (select count(*) from public.claim_account_cleanups(10) c where c.id = :'dee_row'),
+  0::bigint,
+  '2g: a finished row with its files removed is never claimed again'
+);
+select is(
+  (select string_agg(r, ',' order by r) from unnest(array['public', 'anon', 'authenticated', 'service_role']) r
+    where has_function_privilege(r, 'public.record_account_files(uuid)', 'EXECUTE')),
+  'service_role',
+  '2h: only the service role may record the files step'
+);
 
 select * from finish();
 rollback;
