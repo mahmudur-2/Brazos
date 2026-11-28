@@ -128,7 +128,6 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     gap: spacing.lg,
   },
   card: { gap: spacing.sm, overflow: 'hidden' },
-  cardDark: { borderColor: colors.border },
   eyebrow: {
     ...EYEBROW_TYPE,
     color: colors.eyebrow,
