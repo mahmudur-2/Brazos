@@ -1090,7 +1090,7 @@ comment on function public.job_payment_facts(uuid) is
 -- ===========================================================================
 -- ROOT B. THE FACT IS REAL.
 --   B1. transition_job_status(job, status, photos, videos), restated from
---       20261116400500_active_account_rule.sql: a completion photo that is empty or only spaces is
+--       20261116400500_active_account_rule.sql: a completion photo that is empty or only white space is
 --       refused, 'A completion photo cannot be empty' (P6b-01). The rest verbatim; its comment is new.
 -- ===========================================================================
 CREATE OR REPLACE FUNCTION public.transition_job_status(p_job_id uuid, p_status text, p_completion_photos jsonb DEFAULT NULL::jsonb, p_completion_videos jsonb DEFAULT NULL::jsonb)
@@ -1163,9 +1163,10 @@ begin
   if p_status = 'completed' and jsonb_array_length(v_photos) = 0 then
     raise exception 'At least one photo of the finished work is required to mark this job complete';
   end if;
-  -- S6 (root B, P6b-01): a photo entry that is empty or only spaces names no photo.
+  -- S6 (root B, P6b-01): a photo entry that is empty or only white space (S6b: tabs, new lines and
+  -- no-break spaces too, not only the spaces btrim takes) names no photo.
   if p_status = 'completed' and exists (
-    select 1 from jsonb_array_elements_text(v_photos) as photo(value) where btrim(photo.value) = ''
+    select 1 from jsonb_array_elements_text(v_photos) as photo(value) where photo.value ~ '^[[:space:]]*$'
   ) then
     raise exception 'A completion photo cannot be empty';
   end if;
@@ -1221,6 +1222,6 @@ revoke all on function public.transition_job_status(uuid,text,jsonb,jsonb) from 
 grant execute on function public.transition_job_status(uuid,text,jsonb,jsonb) to authenticated;
 
 comment on function public.transition_job_status(uuid,text,jsonb,jsonb) is
-  'THE status mover for the hired worker: assigned -> in_progress (a held, clear payment, on the job''s day) and in_progress -> completed (at least one completion photo, at most 5, and at most 1 video; a repeat returns the row). S6 (20261128050000): a completion photo that is empty or only spaces is refused: ''A completion photo cannot be empty''.';
+  'THE status mover for the hired worker: assigned -> in_progress (a held, clear payment, on the job''s day) and in_progress -> completed (at least one completion photo, at most 5, and at most 1 video; a repeat returns the row). S6 (20261128050000): a completion photo that is empty or only white space is refused: ''A completion photo cannot be empty''.';
 
 commit;

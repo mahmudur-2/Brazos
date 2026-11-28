@@ -20,7 +20,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(52);
+select plan(54);
 
 select tests.create_user('s6.ada@brazos.test', 'Ada Admin')  as ada \gset
 select tests.create_user('s6.cal@brazos.test', 'Cal Client') as cal \gset
@@ -297,6 +297,10 @@ select throws_ok(format($$ select public.transition_job_status(%L, 'completed', 
   'P0001', 'A completion photo cannot be empty', 'B1: an empty photo entry does not complete the job');
 select throws_ok(format($$ select public.transition_job_status(%L, 'completed', '["https://example.com/s6-b.jpg", "   "]'::jsonb) $$, :'jb1'),
   'P0001', 'A completion photo cannot be empty', 'B2: nor does a blank one beside a real one');
+select throws_ok(format($$ select public.transition_job_status(%L, 'completed', '["\t"]'::jsonb) $$, :'jb1'),
+  'P0001', 'A completion photo cannot be empty', 'B2b: nor a tab');
+select throws_ok(format($$ select public.transition_job_status(%L, 'completed', '[" \n"]'::jsonb) $$, :'jb1'),
+  'P0001', 'A completion photo cannot be empty', 'B2c: nor a no-break space and a new line');
 select is((public.transition_job_status(:'jb1', 'completed', '["https://example.com/s6-b.jpg"]'::jsonb)).status::text, 'completed',
   'B3: control: a photo reference completes it');
 select tests.clear_auth();
