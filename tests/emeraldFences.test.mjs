@@ -1672,7 +1672,7 @@ test('home(8) fence: the [ + ] sits inside the pill, and the bar footprint is th
   // THE FOOTPRINT is the pill's alone: the clearance is pillFootprint(inset, meltBar).
   assert.match(read('hooks/useNavInset.ts'), /return pillFootprint\(insets\.bottom, meltBar\);/);
   const geometry = read('lib/meltBarGeometry.ts');
-  const footprint = geometry.slice(geometry.indexOf('export function pillFootprint'), geometry.indexOf('/** The slot nearest'));
+  const footprint = geometry.slice(geometry.indexOf('export function pillFootprint'), geometry.indexOf('/** Smoothstep from a to b'));
   assert.ok(footprint.length > 40, 'pillFootprint must stay in lib/meltBarGeometry.ts');
   assert.doesNotMatch(footprint, /plus/, 'the footprint arithmetic never reads the +');
 });
