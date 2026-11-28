@@ -829,6 +829,7 @@ comment on function public.stamp_completion_told() is
 --       reversals; null before any transfer), issue_reportable (the customer may report an issue now:
 --       issue_report_refusal is null), card_dispute ('open' while a card dispute is not closed, else
 --       'lost' when one was lost, else null). No payments column, no payment_for_party change.
+--       S6b (Gemini review): review_hold, customer_suspended_hold, so the worker reads why it waits.
 -- ===========================================================================
 
 -- ---------------------------------------------------------------------------
@@ -1075,13 +1076,15 @@ begin
                                     where d.payment_id = v_payment.id and d.closed_at is null) then 'open'
                       when exists (select 1 from public.payment_disputes d
                                     where d.payment_id = v_payment.id and d.status = 'lost') then 'lost'
-                    end
+                    end,
+    -- S6b: the finished job's payment waits for a Brazos review (says neither why nor who).
+    'review_hold', public.customer_suspended_hold(v_job, v_payment)
   );
 end $function$;
 revoke all on function public.job_payment_facts(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.job_payment_facts(uuid) to authenticated;
 comment on function public.job_payment_facts(uuid) is
-  'S6 (root C, N1-N3): for the job''s customer or hired worker (require_active_caller first; ''Job not found'' for anyone else), the facts beside its active job payment that payment_for_party leaves out, or null when it has none: payment_id; net_transferred_cents (the transfers less what was reversed, from payment_transfers; null before any transfer); issue_reportable (the caller is the customer and issue_report_refusal is null: a report would be accepted now); card_dispute (''open'' while a card dispute is not closed, else ''lost'' when one was lost, else null). Read-only; no payments column is added.';
+  'S6 (root C, N1-N3): for the job''s customer or hired worker (require_active_caller first; ''Job not found'' for anyone else), the facts beside its active job payment that payment_for_party leaves out, or null when it has none: payment_id; net_transferred_cents (the transfers less what was reversed, from payment_transfers; null before any transfer); issue_reportable (the caller is the customer and issue_report_refusal is null: a report would be accepted now); card_dispute (''open'' while a card dispute is not closed, else ''lost'' when one was lost, else null); S6b: review_hold (customer_suspended_hold: the payment waits for a Brazos decision; it says neither why nor who). Read-only; no payments column is added.';
 
 
 -- ===========================================================================

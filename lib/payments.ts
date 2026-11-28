@@ -120,10 +120,12 @@ export type Payment = {
    *  undefined when not asked or the read failed (each reader then keeps its rule before S6).
    *  issueReportable: the customer may report an issue now (until the transfer starts).
    *  cardDispute: a card dispute open, or one lost. netTransferredCents: the transfers less what was
-   *  taken back (null before any transfer). */
+   *  taken back (null before any transfer). S6b: reviewHold: the finished job's payment waits for a
+   *  Brazos review (customer_suspended_hold; it says neither why nor who). */
   issueReportable?: boolean;
   cardDispute?: 'open' | 'lost' | null;
   netTransferredCents?: number | null;
+  reviewHold?: boolean;
 };
 
 /** A payments row as the database returns it, before the payout fact is put on it. */
@@ -332,6 +334,7 @@ export async function fetchJobPaymentState(jobId: string) {
       issueReportable: facts.issue_reportable === true,
       cardDispute,
       netTransferredCents: typeof facts.net_transferred_cents === 'number' ? facts.net_transferred_cents : null,
+      reviewHold: facts.review_hold === true,
     },
     error,
   };
@@ -342,6 +345,7 @@ type JobPaymentFacts = {
   issue_reportable?: unknown;
   card_dispute?: unknown;
   net_transferred_cents?: unknown;
+  review_hold?: unknown;
 };
 
 /** S6 (root C): job_payment_facts(job), or null when the read fails in any way (never a guess). */

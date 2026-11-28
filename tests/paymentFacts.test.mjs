@@ -76,6 +76,13 @@ test('S6b · "Report an Issue" is never offered beside a payment that is no long
   assert.equal(canOfferIssueReport({ status: 'held', release_requested_at: null, issueReportable: true }, false), true, 'control');
 });
 
+test('S6b · a finished job held for a Brazos review: the worker reads the existing review sentence, not "waiting on the customer"', () => {
+  const screen = read('screens/WorkerJobScreen.tsx');
+  const hold = screen.indexOf("if (payment.reviewHold) return 'This job’s payment is held until Brazos reviews it.';");
+  assert.ok(hold > 0, 'the review hold of a finished job has its sentence');
+  assert.ok(hold < screen.indexOf("if (lifecycle === 'awaiting_approval') {"), 'before the waiting sentence');
+});
+
 test('S6 · a card dispute: the held captions say the bank, never "released when the work is approved"', () => {
   const facts = { status: 'held' };
   assert.equal(paymentCaption({ ...facts, cardDispute: 'open' }, 'customer'), 'Held — your bank is reviewing this payment');
@@ -96,7 +103,7 @@ test('S6 · a payout taken back: the worker\'s caption says so; the customer\'s 
 
 test('S6 · fetchJobPaymentState puts job_payment_facts on its own row; a failed or other read leaves them unknown', async () => {
   const row = { id: 'pay-1', job_id: 'job-1', status: 'held', release_requested_at: null };
-  const FACTS = { payment_id: 'pay-1', issue_reportable: true, card_dispute: 'lost', net_transferred_cents: 5200 };
+  const FACTS = { payment_id: 'pay-1', issue_reportable: true, card_dispute: 'lost', net_transferred_cents: 5200, review_hold: true };
   const answers = {
     facts: () => Promise.resolve({ data: FACTS, error: null }),
     other: () => Promise.resolve({ data: { ...FACTS, payment_id: 'pay-2' }, error: null }),
@@ -116,10 +123,12 @@ test('S6 · fetchJobPaymentState puts job_payment_facts on its own row; a failed
       assert.equal(data.issueReportable, true);
       assert.equal(data.cardDispute, 'lost');
       assert.equal(data.netTransferredCents, 5200);
+      assert.equal(data.reviewHold, true);
     } else {
       assert.equal(data.issueReportable, undefined, `${how}: unknown`);
       assert.equal(data.cardDispute, undefined, `${how}: unknown`);
       assert.equal(data.netTransferredCents, undefined, `${how}: unknown`);
+      assert.equal(data.reviewHold, undefined, `${how}: unknown`);
     }
   }
   stub.rpc = () => { throw new Error('no RPC'); };

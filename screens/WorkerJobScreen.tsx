@@ -774,6 +774,8 @@ export function WorkerJobScreen() {
                 ? `Approved automatically with no response from ${clientName}.`
                 : `${approvedBy}.`;
             }
+            // S6b: the customer cannot approve now (an admin decides): the review sentence, not "waiting".
+            if (payment.reviewHold) return 'This job’s payment is held until Brazos reviews it.';
             if (lifecycle === 'awaiting_approval') {
               // Codex R11-A2: a refund of it failed: neither approval nor the clock sends the payout.
               const waiting = `Waiting on ${clientName} to approve the finished work.`;

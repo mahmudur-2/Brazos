@@ -20,7 +20,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(50);
+select plan(52);
 
 select tests.create_user('s6.ada@brazos.test', 'Ada Admin')  as ada \gset
 select tests.create_user('s6.cal@brazos.test', 'Cal Client') as cal \gset
@@ -70,6 +70,10 @@ select tests.authenticate_as(:'ada');
 select is((select decisions from public.admin_attention() where job_id = :'ja' and code = 'customer_suspended_held'),
   array['customer', 'worker'],
   'A5: the admin may pay the worker or refund the customer');
+select tests.authenticate_as(:'wes');
+select is((public.job_payment_facts(:'ja')) ->> 'review_hold', 'true',
+  'A5b: the worker reads that the payment waits for a Brazos review (not why)');
+select is((public.job_payment_facts(:'jc')) ->> 'review_hold', 'false', 'A5c: control: an active customer''s job');
 select tests.clear_auth();
 select l.key as ka from public.admin_attention_lines() l where l.job_id = :'ja' and l.code = 'customer_suspended_held' \gset
 select l.key as kb from public.admin_attention_lines() l where l.job_id = :'jb' and l.code = 'customer_suspended_held' \gset
