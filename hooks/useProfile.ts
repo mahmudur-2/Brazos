@@ -74,7 +74,7 @@ export function useProfile() {
       return;
     }
     publish({ error: null });
-    const { data, error: fetchError } = await fetchMyProfile(user.id);
+    const { data, error: fetchError } = await fetchMyProfile();
     // A5: the store belongs to whoever is signed in NOW. A response for an account that was
     // signed out or switched away while this was in flight must not be published as theirs.
     if (snapshot.userId !== user.id) return;

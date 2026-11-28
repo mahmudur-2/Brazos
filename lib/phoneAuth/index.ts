@@ -60,12 +60,12 @@ function createProvider(): PhoneAuthProvider {
         // Runs with the authenticated user's own id, after a real session
         // exists — the belt-and-suspenders half of the same pattern
         // AuthContext.signUp already uses for email signup.
-        onAuthenticated: async ({ userId, phone, profileDraft }) => {
+        onAuthenticated: async ({ phone, profileDraft }) => {
           const patch = {
             phone,
             ...(profileDraft?.fullName ? { full_name: profileDraft.fullName } : {}),
           };
-          await updateProfile(userId, patch);
+          await updateProfile(patch);
         },
       });
     default:

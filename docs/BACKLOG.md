@@ -107,7 +107,6 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
   decision.
 - `begin_job_payment`, `begin_tip_payment` and `release_job_payment` return the payer's own full
   payment row, with the 20 internal columns the app's 26-column read hides (ledger N7).
-- The `PGRST202` fallbacks in `lib/profiles.ts` are dead code against the current schema (ledger N8).
 - Before Supabase removes the legacy keys on staging: set_drain_secrets(staging base, the new secret
   key) and confirm drain_probe_status is all 200. Ship an app build whose public key is the
   sb_publishable_ key.

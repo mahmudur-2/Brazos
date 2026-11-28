@@ -28,7 +28,8 @@ test('a profile row of the person who left is never shown to the person signed i
   const profiles = await loadModule('hooks/useProfile.ts', {
     react: react(),
     '../lib/errorMessage': { userMessage: (e) => String(e) },
-    '../lib/profiles': { fetchMyProfile: async (id) => ({ data: { id, full_name: `Person ${id}` }, error: null }) },
+    // get_my_profile() reads the signed-in person on the server (auth.uid()), so the stub reads `user`.
+    '../lib/profiles': { fetchMyProfile: async () => ({ data: { id: user.id, full_name: `Person ${user.id}` }, error: null }) },
     './useAuth': { useAuth: () => ({ user }) },
   });
   const { setProfile } = profiles.useProfile();

@@ -477,7 +477,7 @@ export function ProfileScreen() {
     }
 
     setRemovingAvatar(true);
-    const { data, error } = await updateProfile(user.id, { avatar_url: null });
+    const { data, error } = await updateProfile({ avatar_url: null });
     setRemovingAvatar(false);
     setRemoveConfirmOpen(false);
 
@@ -561,7 +561,7 @@ export function ProfileScreen() {
       categories,
     };
 
-    const { data, error } = await updateProfile(user.id, patch);
+    const { data, error } = await updateProfile(patch);
 
     setSaving(false);
 

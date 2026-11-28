@@ -427,7 +427,7 @@ test('[static] AuthContext: the server\'s answer decides, nothing signs a suspen
   assert.match(auth, /suspended: boolean \| null;/);
   assert.match(auth, /const suspended = suspendedFor\(suspension, session\?\.user\?\.id \?\? null\);/);
   // B7 (R6): the reads run in lib/suspension.ts suspensionChecks (executed below); AuthContext wires them.
-  assert.match(auth, /const checks = suspensionChecks\(\{ userId, read: \(\) => fetchCurrentUserBanned\(userId\), publish: setSuspension, everyMs: BAN_RECHECK_MS, \}\); void checks\.check\(\);/);
+  assert.match(auth, /const checks = suspensionChecks\(\{ userId, read: \(\) => fetchCurrentUserBanned\(\), publish: setSuspension, everyMs: BAN_RECHECK_MS, \}\); void checks\.check\(\);/);
   assert.match(auth, /AppState\.addEventListener\('change', \(state\) => \{ if \(state === 'active'\) checks\.foreground\(\); \}\);/);
   assert.match(auth, /const stopMarks = onSuspensionMark\(\(\) => void checks\.check\(\)\);/);
   assert.match(auth, /return \(\) => \{ checks\.stop\(\); subscription\.remove\(\); stopMarks\(\);/);

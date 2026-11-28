@@ -123,7 +123,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     // suspended, a read every 60 s; otherwise (A3) a read every BAN_RECHECK_MS while the app runs.
     const checks = suspensionChecks({
       userId,
-      read: () => fetchCurrentUserBanned(userId),
+      read: () => fetchCurrentUserBanned(),
       publish: setSuspension,
       everyMs: BAN_RECHECK_MS,
     });
@@ -179,7 +179,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         // Belt-and-suspenders: if a session exists (confirmation off), make sure
         // the profile has the name/phone even if the trigger didn't populate it.
         if (!error && data.session && data.user) {
-          await updateProfile(data.user.id, { full_name: fullName, phone });
+          await updateProfile({ full_name: fullName, phone });
         }
         // B7: no session means the project asks for email confirmation, and
         // the screen says where the link went; with a session the app is
