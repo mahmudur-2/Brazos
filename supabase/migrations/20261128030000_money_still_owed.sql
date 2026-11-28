@@ -56,7 +56,8 @@
 -- left to decide (7); payment_unsettled_for and account_deletion_blockers hold neither party on the rest
 -- of a no-show refund by hand (6), free both on a held row whose refund is no longer owed and whose fee
 -- is recorded (7) and the payee of an open dispute on a row that never paid them (8);
--- refund_on_no_show_withdrawn leaves a refund recorded or asked with a reason as it is (13).
+-- refund_on_no_show_withdrawn leaves a refund recorded or asked with a reason as it is (13);
+-- notify_attention_admins tells the new card disputes first (12).
 -- Proof: supabase/tests/508_money_still_owed.sql.
 
 begin;
@@ -1063,9 +1064,10 @@ begin
 
   -- The lines that are told: finish app, stripe or developer (the cleanup line is stripe), oldest first.
   -- S4 (Codex P2-07): and each card dispute the bank has not closed, once, whatever line its payment
-  -- is on (its lines have finish bank, never told). The key holds no Stripe id.
-  select coalesce(array_agg(t.key order by t.since, t.key), '{}'::text[]),
-         coalesce(array_agg(t.reason order by t.since, t.key), '{}'::text[])
+  -- is on (its lines have finish bank, never told). The key holds no Stripe id. S4b (Gemini claim 12):
+  -- the card disputes first, so the 5 notices of a run always reach them (Stripe's answer has a due date).
+  select coalesce(array_agg(t.key order by (t.key like 'card\_dispute\_new:%') desc, t.since, t.key), '{}'::text[]),
+         coalesce(array_agg(t.reason order by (t.key like 'card\_dispute\_new:%') desc, t.since, t.key), '{}'::text[])
     into v_keys, v_reasons
     from (select l.key, l.reason, l.since
             from public.admin_attention_lines() l
@@ -1129,6 +1131,6 @@ end;
 $function$;
 revoke all on function public.notify_attention_admins() from public, anon, authenticated;
 comment on function public.notify_attention_admins() is
-  'O1: the notice timer (cron brazos-admin-attention, every 10 minutes). Lines with finish app, stripe or developer (the cleanup line is stripe) are told to every active admin (notify_admins, type admin_attention, category jobs, no actor) once per episode (admin_attention_seen: new, or back after it left), never twice within 24 hours for the same line. The 5 oldest owed lines each get a notice (title ''Brazos needs you'', body the line''s plain sentence, data {screen ProfileMain, key}, dedupe attention:<key>:<episode>); the rest one summary (''<n> more items on your list need you.'', or ''1 more item on your list needs you.''; data {screen ProfileMain}; dedupe attention_summary:md5 of the summed keys and episodes). A run while no active admin exists tells nothing and marks no line as told (O1-06). Never a contact, name, amount or Stripe id. Returns the lines told; ends with report_timer_run(''brazos-admin-attention'', 40 minutes). No client may call it. S4 (20261128030000, Codex P2-07): each card dispute the bank has not closed (payment_disputes.closed_at null) is told the same way, once while it stays open (key card_dispute_new:<md5 of the dispute id>, since its opened_at), with the sentence ''A customer disputed a card charge with their bank. Answer the dispute in Stripe before the due date Stripe shows.''; the bank lines themselves are still not told.';
+  'O1: the notice timer (cron brazos-admin-attention, every 10 minutes). Lines with finish app, stripe or developer (the cleanup line is stripe) are told to every active admin (notify_admins, type admin_attention, category jobs, no actor) once per episode (admin_attention_seen: new, or back after it left), never twice within 24 hours for the same line. The 5 oldest owed lines each get a notice (title ''Brazos needs you'', body the line''s plain sentence, data {screen ProfileMain, key}, dedupe attention:<key>:<episode>); the rest one summary (''<n> more items on your list need you.'', or ''1 more item on your list needs you.''; data {screen ProfileMain}; dedupe attention_summary:md5 of the summed keys and episodes). A run while no active admin exists tells nothing and marks no line as told (O1-06). Never a contact, name, amount or Stripe id. Returns the lines told; ends with report_timer_run(''brazos-admin-attention'', 40 minutes). No client may call it. S4 (20261128030000, Codex P2-07): each card dispute the bank has not closed (payment_disputes.closed_at null) is told the same way, once while it stays open (key card_dispute_new:<md5 of the dispute id>, since its opened_at), with the sentence ''A customer disputed a card charge with their bank. Answer the dispute in Stripe before the due date Stripe shows.''; the bank lines themselves are still not told. S4b (Gemini review of S4): those disputes come first in a run, before the oldest lines, so they are never counted into the summary while 5 notices remain.';
 
 commit;

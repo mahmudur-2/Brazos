@@ -423,7 +423,7 @@ insert into access_pins values
   ('public.admin_attention()',                                              '3a9fa54fc3aa65ae4a51d50892a6146e'),
   ('public.admin_decide_issue(uuid,text)',                                  '38c2e2131e949fdd3fb8d4e503e64905'),
   ('public.admin_decide_line(uuid,text,text)',                              '5c85a41c1f267b756dabbba6431eb44b'),
-  ('public.notify_attention_admins()',                                      '0ec35c8530ec9fe65ceec987bb612966'),
+  ('public.notify_attention_admins()',                                      'a88dc8607fb03ac04801ca84a11ef222'),
   ('public.install_admin_attention_schedule()',                             'ed9b8d5a3175ada46c79f1859fb80842'),
   ('public.refuse_admin_decision_change()',                                 'fff2268ca62a2c4cea9b310a97c0da54'),
   -- O1 (admin_attention) restates the money list's code map with five lines changed

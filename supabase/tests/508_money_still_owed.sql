@@ -18,7 +18,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(39);
+select plan(40);
 
 select tests.create_user('s4.customer@brazos.test', 'Sia Customer') as c1 \gset
 select tests.create_user('s4.worker@brazos.test',   'Sol Worker')   as w1 \gset
@@ -474,6 +474,19 @@ select tests.clear_auth();
 select is(tests.s4_state(:'pg13') || ' | ' || tests.s4_lines(:'pg13'),
   'partially_refunded/1000/null | refund_outside_app/' || (:cg13 - 1000)::text,
   'G13: the recorded hand refund stays the refund asked, and the rest is the developer''s line (was: the whole charge asked under that refund''s id, "A refund was sent")');
+
+-- G12: five older lines owed in the same run (webhook events never applied, an hour old): the new card
+--      dispute still gets its own notice, not a place in the summary.
+insert into public.payment_events (id, type, payload, attempts, received_at)
+select 'evt_s4_g12_' || g, 'charge.refunded', jsonb_build_object('id', 'evt_s4_g12_' || g), 1, now() - interval '1 hour'
+  from generate_series(1, 5) g;
+select tests.s4_dispute('evt_s4_g12d', 'charge.dispute.created', :'pg2b', 'dp_s4_g12', 'needs_response', 1000);
+select public.notify_attention_admins() as g12n \gset
+select is((select count(*) from public.notification_outbox o
+            where o.recipient_id = :'a1' and o.type = 'admin_attention'
+              and o.data ->> 'key' = 'card_dispute_new:' || md5('dp_s4_g12')
+              and o.body = 'A customer disputed a card charge with their bank. Answer the dispute in Stripe before the due date Stripe shows.'),
+  1::bigint, 'G12: the new card dispute is told first, in its own notice (was: counted into "N more items on your list need you.")');
 
 -- ---------------------------------------------------------------------------
 -- Z. The helper.
