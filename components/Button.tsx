@@ -20,9 +20,7 @@ import {
   type ColorPalette,
 } from '../lib/theme';
 import { PressScale } from './PressScale';
-
-/** The press dims the button to this while the finger is down (PressScale `dim`). */
-const PRESS_DIM = 0.85;
+import { PRESS_DIM } from './PressScale.shared';
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 

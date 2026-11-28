@@ -1,6 +1,8 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps } from 'react';
+import { PressScale } from '../../components/PressScale';
+import { PRESS_DIM } from '../../components/PressScale.shared';
 import {
   controls,
   layout,
@@ -57,14 +59,15 @@ export function EmptyState({
       <Text style={styles.title}>{title}</Text>
       {body ? <Text style={styles.body}>{body}</Text> : null}
       {actionLabel && onAction ? (
-        <Pressable
+        <PressScale
+          dim={PRESS_DIM}
           onPress={onAction}
-          style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+          style={styles.action}
           accessibilityRole="button"
           accessibilityLabel={actionLabel}
         >
           <Text style={styles.actionLabel}>{actionLabel}</Text>
-        </Pressable>
+        </PressScale>
       ) : null}
     </View>
   );
@@ -107,9 +110,6 @@ const stylesFor = themedStyles((colors: EmeraldPalette) =>
     borderRadius: radius.md,
     backgroundColor: colors.forest,
     marginTop: spacing.xs,
-  },
-  actionPressed: {
-    opacity: 0.85,
   },
   actionLabel: {
     ...typeScale.title,

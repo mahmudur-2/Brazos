@@ -227,8 +227,16 @@ test('[static] F12: the most-pressed controls sink on the one press spring, the 
     'screens/ServicesPricingScreen.tsx': /<PressScale\s+style=\{\[styles\.addButton/,
     'screens/MapScreen.tsx': /<PressScale\s+onPress=\{toggleToday\}/,
     'screens/ClientJobDetailScreen.tsx': /<PressScale\s+style=\{\(\{ pressed \}\) => \[\s*styles\.workerRow/,
+    // Look order 2.1 (2026-11-28): the empty-state button and the sheet's words sink on the one press.
+    'ui/primitives/EmptyState.tsx': /<PressScale\s+dim=\{PRESS_DIM\}\s+onPress=\{onAction\}/,
+    'ui/primitives/SheetHeader.tsx': /<PressScale\s+dim=\{PRESS_DIM\}\s+onPress=\{onCancel\}[\s\S]*?<PressScale\s+dim=\{PRESS_DIM\}\s+onPress=\{onDismiss\}/,
   };
   for (const [path, wear] of Object.entries(WEARERS)) assert.match(strip(read(path)), wear, `${path} wears the shared press`);
+  // Look order 2.1: one press number, in one place.
+  assert.match(shared, /export const PRESS_DIM = 0\.85;/);
+  assert.match(strip(read('components/Button.tsx')), /import \{ PRESS_DIM \} from '\.\/PressScale\.shared';/);
+  assert.doesNotMatch(strip(read('components/Button.tsx')), /const PRESS_DIM =/);
+  assert.doesNotMatch(strip(read('ui/primitives/EmptyState.tsx')), /actionPressed/);
   // The static snaps the spring replaced are gone.
   assert.doesNotMatch(strip(read('components/ScreenHeader.tsx')), /pressed: \{ transform: \[\{ scale: 0\.96 \}\] \}/);
   assert.doesNotMatch(strip(read('components/PostJobBar.tsx')), /transform: \[\{ scale: 0\.98 \}\]/);

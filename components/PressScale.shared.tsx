@@ -30,6 +30,9 @@
 import { StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import type { PressHaptic } from '../hooks/usePressFeedback';
 
+/** The one press dim: a control dims to this while the finger is down (PressScale `dim`). */
+export const PRESS_DIM = 0.85;
+
 export type PressScaleProps = PressableProps & {
   /**
    * The light tap as the finger lands. Default true; rows inside a scroller pass false, so the
