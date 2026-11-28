@@ -2690,35 +2690,7 @@ export type Database = {
           since: string | null
           user_id: string | null
         }
-        Insert: {
-          attempts?: number | null
-          code?: never
-          detail?: never
-          finish?: never
-          id?: string | null
-          reason?: never
-          since?: string | null
-          user_id?: string | null
-        }
-        Update: {
-          attempts?: number | null
-          code?: never
-          detail?: never
-          finish?: never
-          id?: string | null
-          reason?: never
-          since?: string | null
-          user_id?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "account_cleanups_user_id_fkey"
-            columns: ["user_id"]
-            isOneToOne: true
-            referencedRelation: "profiles"
-            referencedColumns: ["id"]
-          },
-        ]
+        Relationships: []
       }
       conversations: {
         Row: {
