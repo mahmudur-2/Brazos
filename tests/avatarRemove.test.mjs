@@ -56,6 +56,6 @@ test('R2: an empty folder sends no removal; a failed list is an error', async ()
 
 test('[static] R2: "Remove Photo" removes the files once the profile no longer names the photo', () => {
   const screen = read('screens/ProfileScreen.tsx');
-  const handler = screen.slice(screen.indexOf("await updateProfile(user.id, { avatar_url: null })"));
+  const handler = screen.slice(screen.indexOf("await updateProfile({ avatar_url: null })"));
   assert.match(handler, /if \(data\) setProfile\(data\);\s*\/\/[^\n]*\n\s*void removeAvatarFiles\(user\.id\)\.then/);
 });
