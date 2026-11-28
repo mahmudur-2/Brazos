@@ -973,8 +973,8 @@ export function ClientJobDetailScreen() {
               <CategoryGlyph
                 name={JOB_CATEGORY_ICONS[job.category] ?? 'ellipsis-horizontal'}
                 size={18}
-                color={isDark ? colors.gold : accent.icon}
-                filled
+                color={isDark ? colors.emerald : accent.icon}
+                filled={!isDark}
                 bare
               />
             </View>
@@ -1033,8 +1033,8 @@ export function ClientJobDetailScreen() {
             <CategoryGlyph
               name={JOB_CATEGORY_ICONS[job.category] ?? 'ellipsis-horizontal'}
               size={15}
-              color={isDark ? colors.gold : colors.emerald}
-              filled
+              color={colors.emerald}
+              filled={!isDark}
               bare
             />
             <Text style={styles.scopeTagText}>

@@ -881,8 +881,8 @@ export function WorkerJobScreen() {
                 <CategoryGlyph
                   name={JOB_CATEGORY_ICONS[job.category] ?? 'ellipsis-horizontal'}
                   size={22}
-                  color={isDark ? colors.gold : categoryAccent(job.category).icon}
-                  filled
+                  color={isDark ? colors.emerald : categoryAccent(job.category).icon}
+                  filled={!isDark}
                   bare
                 />
               </View>

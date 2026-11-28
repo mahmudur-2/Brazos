@@ -348,6 +348,18 @@ test('emerald fence: the per-category tile fill is unreachable in dark', () => {
   const jobs = stripComments(read('lib/jobs.ts'));
   assert.match(jobs, /export const JOB_CATEGORY_COLORS: Record<JobCategory, \{ bg: string; icon: string \}>/);
   assert.match(jobs, /export function categoryAccent\(category: JobCategory\)/);
+
+  // LOOK ORDER 1.1 (2026-11-28): one icon ink. In dark, the category glyph on the
+  // three job pages is the mint outline glyph of the list cards; light keeps its fill.
+  for (const path of ['screens/ClientJobDetailScreen.tsx', 'screens/JobDetailScreen.tsx', 'screens/WorkerJobScreen.tsx']) {
+    const glyphs = [...flatten(read(path)).matchAll(/<CategoryGlyph [^>]*\/>/g)].map((m) => m[0]);
+    assert.ok(glyphs.length > 0, `${path} must still draw a category glyph`);
+    for (const glyph of glyphs) {
+      assert.doesNotMatch(glyph, /isDark \? colors\.gold :/, `${path}: no gold category glyph in dark`);
+      assert.match(glyph, /color=\{(?:isDark \? )?colors\.emerald[ }]/, `${path}: the dark category glyph is mint`);
+      assert.match(glyph, /filled=\{!isDark\}/, `${path}: the dark category glyph is the outline`);
+    }
+  }
 });
 
 // ---------------------------------------------------------------------------
