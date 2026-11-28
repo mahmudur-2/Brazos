@@ -68,11 +68,6 @@ export function isDistanceFilterMiles(value: unknown): value is DistanceFilterMi
   );
 }
 
-/** Clamp a stepper step to the custom range, whole miles. */
-export function clampDistanceFilterMiles(value: number): DistanceFilterMiles {
-  return Math.min(DISTANCE_FILTER_MAX, Math.max(DISTANCE_FILTER_MIN, Math.round(value)));
-}
-
 /**
  * The RETIRED device-local storage key. The filter stopped persisting on
  * 2026-08-22 (session-only, Any on every cold start); this survives solely so

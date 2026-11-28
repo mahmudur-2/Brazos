@@ -42,11 +42,6 @@ export function nextMenu(current: ChatMenu | null, requested: ChatMenu | null): 
   return current === requested ? null : requested;
 }
 
-/** Whether `menu` is the one currently open. The only read either menu needs. */
-export function isMenuOpen(current: ChatMenu | null, menu: ChatMenu): boolean {
-  return current === menu;
-}
-
 /** A row either person menu draws — the shape both DropMenuItem and GlassDropdownItem accept. */
 export type PersonMenuItem = {
   key: string;

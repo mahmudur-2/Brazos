@@ -177,7 +177,6 @@ const {
   DISTANCE_FILTER_MAX,
   DISTANCE_FILTER_MIN,
   DISTANCE_FILTER_OPTIONS,
-  clampDistanceFilterMiles,
   distanceChipLabel,
   distanceFilterStorageKey,
   isDistanceFilterMiles,
@@ -186,7 +185,7 @@ const {
 
 // 2026-08-22: the filter became SESSION-ONLY and gained a custom 1–50 mile
 // range. The wire codec went with the persistence; what the rules half owns
-// now is validation and clamping, executed here.
+// now is validation, executed here.
 
 test('B3 · every preset is a valid radius, and the custom bounds hold', () => {
   assert.equal(DISTANCE_FILTER_MIN, 1);
@@ -204,11 +203,6 @@ test('B3 · validation allow-lists whole miles in range, never a fake radius', (
   for (const bad of [0, -5, 3001, 2.5, NaN, Infinity, '5', null, undefined]) {
     assert.ok(!isDistanceFilterMiles(bad), `${String(bad)} must not be a radius`);
   }
-  // The stepper's clamp lands every step back inside the range, whole miles.
-  assert.equal(clampDistanceFilterMiles(0), 1);
-  assert.equal(clampDistanceFilterMiles(3001), 3000);
-  assert.equal(clampDistanceFilterMiles(9.6), 10);
-  assert.equal(clampDistanceFilterMiles(25), 25);
 });
 
 test('B3 · the retired storage key survives only as an eraser target', () => {

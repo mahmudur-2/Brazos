@@ -143,12 +143,3 @@ export function resolveSheetTarget<T extends SheetTargetRow>(
     blocking: row.blocking,
   };
 }
-
-/**
- * Which call a tap on the block row should make, given the live target.
- * Stated once so the LABEL and the ACTION cannot disagree — the inversion F2
- * describes is exactly those two reading different values.
- */
-export function blockActionFor(target: Pick<ResolvedSheetTarget, 'blocking'>): 'block' | 'unblock' {
-  return target.blocking ? 'unblock' : 'block';
-}

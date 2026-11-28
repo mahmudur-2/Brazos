@@ -32,13 +32,12 @@ for (const [from, to] of [
   assert.ok(appLinksJs.includes(from), `expected the import: ${from}`);
   appLinksJs = appLinksJs.replace(from, () => to);
 }
-const { SUPPORT_EMAIL, supportMailtoUrl, openSupportMail } = await import(
+const { SUPPORT_EMAIL, openSupportMail } = await import(
   'data:text/javascript;charset=utf-8;base64,' + Buffer.from(appLinksJs, 'utf8').toString('base64')
 );
 
-test('a1 · lib/appLinks.ts publishes the address and assembles the mailto in one place', () => {
+test('a1 · lib/appLinks.ts publishes the address in one place', () => {
   assert.equal(SUPPORT_EMAIL, ADDRESS);
-  assert.equal(supportMailtoUrl(), `mailto:${ADDRESS}`);
   // (Lean D5 removed the public profile link, PROFILE_WEB_BASE_URL with it.)
 
   // T3: the only imports are the two the opener needs.
@@ -69,7 +68,7 @@ test('T3 · the one support-mail opener: the mailto opens; when it cannot, the a
   for (const file of ['screens/ProfileScreen.tsx', 'screens/DeleteAccountScreen.tsx', 'screens/SuspendedAccountScreen.tsx']) {
     const screen = stripComments(read(file));
     assert.match(screen, /import \{ openSupportMail, SUPPORT_EMAIL \} from '\.\.\/lib\/appLinks';/, file);
-    assert.doesNotMatch(screen, /function openSupportMail|Linking\.openURL|supportMailtoUrl|canOpenURL/, file);
+    assert.doesNotMatch(screen, /function openSupportMail|Linking\.openURL|canOpenURL/, file);
     assert.match(screen, /void openSupportMail\(\)/, file);
   }
 });

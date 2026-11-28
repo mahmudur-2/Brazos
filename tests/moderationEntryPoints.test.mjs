@@ -97,7 +97,7 @@ test('B3 · the inbox Support pill reaches the team through the published addres
   // T5: the app's one opener (lib/appLinks.ts openSupportMail, run on both paths in
   // tests/supportContact.test.mjs); the inbox keeps no copy.
   assert.match(inbox, /import \{ openSupportMail \} from '\.\.\/lib\/appLinks';/);
-  assert.doesNotMatch(inbox, /function openSupportMail|Linking|supportMailtoUrl/);
+  assert.doesNotMatch(inbox, /function openSupportMail|Linking/);
   assert.match(inbox, /onPress=\{\(\) => void openSupportMail\(\)\}/);
 });
 

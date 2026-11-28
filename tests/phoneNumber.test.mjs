@@ -13,7 +13,7 @@ import { loadModule } from './loadModule.mjs';
 
 const countries = await loadModule('lib/countries.ts', {});
 const phone = await loadModule('lib/phoneNumber.ts', { './countries': countries });
-const { fromE164, formatNational, maskE164, phoneValidationError, splitInternational, toE164 } = phone;
+const { formatNational, maskE164, phoneValidationError, splitInternational, toE164 } = phone;
 
 const LOCAL = '5550123';
 const withArea = countries.COUNTRIES.filter((c) => c.dial.startsWith('1') && c.dial.length === 4);
@@ -44,11 +44,6 @@ test('C8: every NANP entry with its area code in the dial stores +1 and ten digi
     assert.equal(pasted.country.code, country.code, `${country.code}: a pasted number finds its entry by area code`);
     assert.equal(pasted.national, LOCAL);
     assert.equal(toE164(pasted.country, pasted.national), stored);
-
-    // Read back from a profile, then saved again: the same value.
-    const back = fromE164(stored);
-    assert.equal(back.country.code, country.code, `${country.code}: the stored value comes back on its own entry`);
-    assert.equal(toE164(back.country, back.national), stored);
 
     // Shown the way it is dialled there, and named back with the pill's own code.
     assert.equal(formatNational(country, LOCAL), '555 0123');
