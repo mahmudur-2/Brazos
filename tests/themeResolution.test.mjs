@@ -482,7 +482,6 @@ const DRIFT_CEILING = {
   'components/SetupChoiceCard.tsx': 1,
   'components/SetupRow.tsx': 2,
   'components/StatusBadge.tsx': 1,
-  'components/SuccessMark.shared.tsx': 1,
   'components/TextField.tsx': 4,
   'components/UndoToast.tsx': 7,
   'screens/AccountSafetyScreen.tsx': 5,
