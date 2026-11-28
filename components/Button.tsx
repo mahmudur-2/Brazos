@@ -24,7 +24,7 @@ import { PRESS_DIM } from './PressScale.shared';
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
-type ButtonSize = 'sm' | 'md' | 'lg';
+type ButtonSize = 'sm' | 'md';
 
 const SIZES: Record<ButtonSize, { height: number; fontSize: number; paddingHorizontal: number }> = {
   // For a bounded action that has to sit inline with other content (a
@@ -33,7 +33,6 @@ const SIZES: Record<ButtonSize, { height: number; fontSize: number; paddingHoriz
   // touch target.
   sm: { height: 44, fontSize: 13, paddingHorizontal: 14 },
   md: { height: 52, fontSize: 16, paddingHorizontal: 16 },
-  lg: { height: 64, fontSize: 19, paddingHorizontal: 20 },
 };
 
 type ButtonProps = {
@@ -61,7 +60,7 @@ type ButtonProps = {
    * Disabled (any variant) flattens: desaturated fill, muted text, no border.
    */
   variant?: 'primary' | 'secondary' | 'ghost' | 'destructive' | 'quiet';
-  /** Taller, larger-text variant for buttons that need more visual weight. */
+  /** `sm` for an action inline with other content; `md` (the default) everywhere else. */
   size?: ButtonSize;
   /** Overrides fill/text colors, e.g. for the Map tab's dark mode. */
   palette?: ColorPalette;
