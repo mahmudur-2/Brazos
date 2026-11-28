@@ -60,7 +60,7 @@ export function HowBrazosWorks({ userId, hasPosted }: { userId: string | undefin
         <View style={styles.copy}>
           <Text style={styles.title}>Post free. Get bids. Pay only when you hire.</Text>
           <Text style={styles.body}>
-            When you hire, we hold your payment safely. The worker gets it only after you approve the job.
+            When you hire, we hold your payment safely. The worker gets it only after the job is approved.
             You’ll see the protection fee before you pay.
           </Text>
         </View>

@@ -163,7 +163,7 @@ appId: app.brazos.mobile.preview
 - extendedWaitUntil:
     visible: 'Protect \$.* by card'
     timeout: 60000
-- assertVisible: "Total Charged to Your Card"
+- assertVisible: "Total to Pay"
 # The save row follows the summary card, just over the floating "Protect" button: centred first, so its
 # tap cannot land on the button.
 - scrollUntilVisible:
@@ -224,7 +224,7 @@ appId: app.brazos.mobile.preview
           optional: true
       - assertNotVisible: 'The card was not charged|The payment did not go through'
 - assertVisible: "Job Confirmed"
-- assertVisible: "Your card was charged. Nothing reaches the worker until you approve the finished work."
+- assertVisible: "Your card was charged. Nothing reaches the worker until the finished work is approved."
 - assertNotVisible: "Paid"
 - takeScreenshot: 04-job-confirmed
 - tapOn: "View Job"

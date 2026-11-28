@@ -422,6 +422,20 @@ export async function fetchJobTip(jobId: string) {
   return { data: data ? withPayoutFact(data as PaymentColumns, onTheirWay) : null, error };
 }
 
+/**
+ * A2 (P8-07): one tip attempt by its own payment id, in any status, so the tip status check reports
+ * this attempt and never another phone's newer tip on the same job (a failed or voided row reads as
+ * gone in classifyTipPoll).
+ */
+export async function fetchTipById(paymentId: string) {
+  const [{ data, error }, onTheirWay] = await Promise.all([
+    supabase.from('payments').select(PAYMENT_COLUMNS).eq('id', paymentId).eq('kind', 'tip').maybeSingle(),
+    fetchPayoutsOnTheirWay(),
+  ]);
+
+  return { data: data ? withPayoutFact(data as PaymentColumns, onTheirWay) : null, error };
+}
+
 // ---------------------------------------------------------------------------
 // R6c (D1) — payouts: the worker's payout state, in the vocabulary
 // 20260915000000_connect_onboarding.sql speaks and HANDOFF.md R5b "FOR R6"

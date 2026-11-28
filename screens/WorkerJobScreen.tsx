@@ -728,10 +728,12 @@ export function WorkerJobScreen() {
               if (heldForReview) return 'This job’s payment is held until Brazos reviews it.';
               return 'This job was cancelled. Nothing is held for it.';
             }
+            // A2 (P8-16): a release from a dispute decision is Brazos's, not the customer's approval.
+            const approvedBy = payment.release_reason === 'dispute_resolved' ? 'Brazos decided the report' : `${clientName} approved the finished work`;
             if (isReleased(payment)) {
               return payment.release_reason === 'auto_approved'
                 ? 'Released automatically with no response from the customer.'
-                : `${clientName} approved the finished work and the payment was released.`;
+                : `${approvedBy} and the payment was released.`;
             }
             if (lifecycle === 'disputed') {
               // Codex R12-A1: a refund of it failed: withdrawing or resolving the report sends no payout.
@@ -747,18 +749,18 @@ export function WorkerJobScreen() {
             if (isPayoutOnItsWay(payment) && waitingOnSetup) {
               return payment.release_reason === 'auto_approved'
                 ? `Approved automatically with no response from ${clientName}. ${PAYOUT_SETUP_NOTICE}`
-                : `${clientName} approved the finished work. ${PAYOUT_SETUP_NOTICE}`;
+                : `${approvedBy}. ${PAYOUT_SETUP_NOTICE}`;
             }
             if (isPayoutOnItsWay(payment)) {
               return payment.release_reason === 'auto_approved'
                 ? `Approved automatically with no response from ${clientName}. Your payout is on its way and shows as released when the transfer lands.`
-                : `${clientName} approved the finished work. Your payout is on its way and shows as released when the transfer lands.`;
+                : `${approvedBy}. Your payout is on its way and shows as released when the transfer lands.`;
             }
             // Codex R7-A3: approved, but a refund of it failed or was arranged another way: the approval alone.
             if (isReleaseRequested(payment)) {
               return payment.release_reason === 'auto_approved'
                 ? `Approved automatically with no response from ${clientName}.`
-                : `${clientName} approved the finished work.`;
+                : `${approvedBy}.`;
             }
             if (lifecycle === 'awaiting_approval') {
               // Codex R11-A2: a refund of it failed: neither approval nor the clock sends the payout.

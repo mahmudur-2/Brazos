@@ -162,7 +162,7 @@ test('SM-03 (c) · earlierTipNotice: the confirmed row\'s amount, never the pick
   const screen = stripComments(read('screens/ReviewAndTipScreen.tsx'));
   assert.match(
     screen,
-    /if \('confirmed' in session\.data\) \{\s*const \{ data: row \} = await fetchJobTip\(job\.id\);\s*if \(!activeRef\.current\) return;\s*if \(row\) setTip\(row\);\s*const earlier = earlierTipNotice\(row\?\.amount_cents, tipCents, formatBudget\);\s*if \(earlier\) await alertAsync\(earlier\.title, earlier\.message\);\s*if \(!activeRef\.current\) return;\s*await confirmCardTip\(\);\s*return;\s*\}\s*tipSessionRef\.current = session\.data;/
+    /if \('confirmed' in session\.data\) \{\s*const \{ data: row \} = await fetchJobTip\(job\.id\);\s*if \(!activeRef\.current\) return;\s*if \(row\) setTip\(row\);\s*const earlier = earlierTipNotice\(row\?\.amount_cents, tipCents, formatBudget\);\s*if \(earlier\) await alertAsync\(earlier\.title, earlier\.message\);\s*if \(!activeRef\.current\) return;\s*await confirmCardTip\(session\.data\.paymentId\);\s*return;\s*\}\s*tipSessionRef\.current = session\.data;/
   );
   assert.match(screen, /tip is started but not confirmed\. Finish it below, or choose another amount\./);
   assert.doesNotMatch(screen, /started but not sent/);

@@ -145,7 +145,7 @@ test('[static] the app: the buttons registered, the intents allow-listed, the co
   // with a named card AND the quote.
   assert.match(detail, /message=\{acceptOfferConfirmMessage\(\{ quote: acceptQuote \? \{ priceLabel: formatBudget\(acceptQuote\.job_price_cents\), feeLabel: formatBudget\(acceptQuote\.customer_fee_cents\), totalLabel: formatBudget\(acceptQuote\.total_cents\), \} : null, savedCardLabel: stripe && savedCard \? cardLabel\(savedCard\) : null, \}\)\}/);
   const offerCopy = flat(read('lib/offerCopy.ts'));
-  assert.match(offerCopy, /input\.savedCardLabel && quote \? ` \$\{input\.savedCardLabel\} is charged the total now, and the funds are held in protection until you approve the work\.`/);
+  assert.match(offerCopy, /input\.savedCardLabel && quote \? ` \$\{input\.savedCardLabel\} is charged the total now, and the funds are held in protection until the work is approved\.`/);
   // Checkout: the opt-in is off by default and only offered while no card is saved.
   const checkout = flat(read('screens/CheckoutScreen.tsx'));
   assert.match(checkout, /const \[saveCard, setSaveCard\] = useState\(false\);/);

@@ -43,6 +43,7 @@ import {
   fetchJobPaymentState,
   fetchJobRefundIssue,
   fetchJobTip,
+  fetchTipById,
   isHeld,
   isReleased,
   isReleaseRequested,
@@ -151,6 +152,8 @@ export function ReviewAndTipScreen() {
   // begin and the confirm, and the unmount guard the poll checks each tick.
   const [tipPhase, setTipPhase] = useState<TipPhase>('idle');
   const tipSessionRef = useRef<CheckoutSession | null>(null);
+  // A2 (P8-07): the tip attempt the poll and the re-check follow, by its payment id.
+  const tipAttemptRef = useRef<string | null>(null);
   const activeRef = useRef(true);
 
   useEffect(() => {
@@ -278,7 +281,7 @@ export function ReviewAndTipScreen() {
         const earlier = earlierTipNotice(row?.amount_cents, tipCents, formatBudget);
         if (earlier) await alertAsync(earlier.title, earlier.message);
         if (!activeRef.current) return;
-        await confirmCardTip();
+        await confirmCardTip(session.data.paymentId);
         return;
       }
       tipSessionRef.current = session.data;
@@ -333,7 +336,7 @@ export function ReviewAndTipScreen() {
         await load();
         return;
       }
-      await confirmCardTip();
+      await confirmCardTip(session.paymentId);
     } finally {
       tipSessionRef.current = null;
       sendingTipRef.current = false;
@@ -342,19 +345,21 @@ export function ReviewAndTipScreen() {
   }
 
   /**
-   * The poll (R6a D7's shape): fetchJobTip every 2 seconds for up to 30
+   * The poll (R6a D7's shape): fetchTipById every 2 seconds for up to 30
    * seconds after a successful sheet. "Seen" starts true — create-payment
    * returned the row's id — so a row that reads null now IS the failed/voided
    * signal. Charged (held) or released is success: payment_intent.succeeded
    * holds the tip and queues its transfer at once (B1), and transfer.created
    * releases it.
    */
-  async function confirmCardTip() {
+  async function confirmCardTip(paymentId: string) {
+    // A2 (P8-07): this attempt by its own id; the re-check reads the same one.
+    tipAttemptRef.current = paymentId;
     setTipPhase('confirming');
     const startedAt = Date.now();
     let seen = true;
     while (activeRef.current && Date.now() - startedAt < CHECKOUT_POLL_TIMEOUT_MS) {
-      const { data, error } = await fetchJobTip(job.id);
+      const { data, error } = await fetchTipById(paymentId);
       if (!activeRef.current) return;
       if (!error) {
         const outcome = classifyTipPoll({ status: data?.status ?? null, seen });
@@ -381,7 +386,9 @@ export function ReviewAndTipScreen() {
 
   /** The third branch's re-read — one read, never a second tip. */
   async function recheckTip() {
-    const { data, error } = await fetchJobTip(job.id);
+    const paymentId = tipAttemptRef.current;
+    if (!paymentId) return;
+    const { data, error } = await fetchTipById(paymentId);
     if (!activeRef.current || error) return;
     const outcome = classifyTipPoll({ status: data?.status ?? null, seen: true });
     if (data) setTip(data);
@@ -604,10 +611,14 @@ export function ReviewAndTipScreen() {
                         ? // Codex R5-A5, R7-A3: never "on its way" beside a refund of this payment (queued, failed or arranged).
                           payment.release_reason === 'auto_approved'
                           ? 'Approved automatically.'
-                          : 'Approved on your say-so.'
+                          : payment.release_reason === 'dispute_resolved'
+                            ? 'Approved by a Brazos decision.'
+                            : 'Approved on your say-so.'
                         : payment.release_reason === 'auto_approved'
                           ? 'Approved automatically. The payment is on its way to the worker and shows as released when the transfer lands.'
-                          : 'Approved on your say-so. The payment is on its way to the worker and shows as released when the transfer lands.'}
+                          : payment.release_reason === 'dispute_resolved'
+                            ? 'Approved by a Brazos decision. The payment is on its way to the worker and shows as released when the transfer lands.'
+                            : 'Approved on your say-so. The payment is on its way to the worker and shows as released when the transfer lands.'}
                   </Text>
                 ) : null}
               </Card>

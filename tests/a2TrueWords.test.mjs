@@ -272,3 +272,111 @@ test('P4-12: the payment-records line follows the approved Privacy Policy', asyn
   assert.match(policy, /payment records may be retained, shown under "Deleted user", so other users' job records stay intact and for dispute or legal needs\./);
   assert.equal(line, 'Payment records are kept, shown under “Deleted user”, for dispute and legal needs.');
 });
+
+// ---------------------------------------------------------------------------
+// A2 follow-up 1 (P8-07): the tip status check reads this attempt by its payment id.
+// ---------------------------------------------------------------------------
+test('P8-07: the tip poll and the re-check report this attempt, never another phone’s tip', async () => {
+  const code = src('screens/ReviewAndTipScreen.tsx');
+  const slice = (from, to) => {
+    const start = code.indexOf(from);
+    const end = code.indexOf(to, start);
+    assert.ok(start > 0 && end > start, from);
+    return stripTypeScriptTypes(code.slice(start, end), { mode: 'strip' });
+  };
+  const NAMES = ['setTipPhase', 'activeRef', 'CHECKOUT_POLL_TIMEOUT_MS', 'CHECKOUT_POLL_INTERVAL_MS', 'fetchJobTip', 'fetchTipById', 'job',
+    'classifyTipPoll', 'setTip', 'isTipConfirmed', 'setTipChoice', 'setCustomTip', 'sleep', 'tipAttemptRef'];
+  const { classifyTipPoll } = await loadModule('lib/payments.ts', {
+    './supabase': { supabase: null }, './jobs': { formatBudget: () => '' }, './paymentRules': rules,
+  });
+  const run = (fnSource, name, attempt) => {
+    const log = [];
+    const fn = new Function(...NAMES, `${fnSource}\nreturn ${name};`)(
+      (p) => log.push(`phase ${p}`), { current: true }, 1000, 0,
+      async () => ({ data: { id: 't2', status: 'held' }, error: null }), // the other phone's tip, the job's newest
+      async (id) => ({ data: id === 't1' ? { id: 't1', status: 'voided' } : null, error: null }), // this attempt: replaced
+      { id: 'j1' }, classifyTipPoll, (row) => log.push(`tip ${row?.id ?? null}`),
+      (o) => o === 'charged' || o === 'released', () => {}, () => {}, async () => {}, attempt);
+    return { fn, log };
+  };
+  const poll = run(slice('  async function confirmCardTip(', '\n  /** The third branch'), 'confirmCardTip', { current: null });
+  await poll.fn('t1');
+  assert.deepEqual(poll.log, ['phase confirming', 'tip t1', 'tip null', 'phase gone'], 'the poll: this attempt was replaced, so it did not go through');
+  const recheck = run(slice('  async function recheckTip()', '\n  // A2 (P8-18)'), 'recheckTip', { current: 't1' });
+  await recheck.fn();
+  assert.deepEqual(recheck.log, ['tip t1', 'tip null', 'phase gone'], 'the re-check: the same attempt');
+});
+
+// ---------------------------------------------------------------------------
+// A2 follow-up 2 (P8-16): a release from a dispute decision is never the customer's approval.
+// ---------------------------------------------------------------------------
+const DISPUTE = { release_reason: 'dispute_resolved' };
+const CUSTOMER_APPROVAL = /You approved|say-so|your approval|approved the finished work/;
+
+test('P8-16: Approve or Dispute names a Brazos decision, not the customer’s approval', () => {
+  const note = expr(once('screens/ApproveOrDisputeScreen.tsx', /<Text style=\{styles\.paymentNote\}> \{(released \? payment\.release_reason === 'auto_approved' .*?)\} <\/Text> \)\}/),
+    ['released', 'releaseRequested', 'isPayoutOnItsWay', 'payment', 'releaseAllowed']);
+  const onWay = () => true;
+  const notOnWay = () => false;
+  assert.equal(note(true, false, notOnWay, DISPUTE, true), 'Released to the worker by a Brazos decision.');
+  assert.equal(note(false, true, notOnWay, DISPUTE, true), 'Approved by a Brazos decision.');
+  assert.equal(note(false, true, onWay, DISPUTE, true), 'Approved by a Brazos decision. The payment is on its way to the worker and shows as released when the transfer lands.');
+  assert.equal(note(true, false, notOnWay, { release_reason: 'approved' }, true), 'You approved the work and the payment was released to the worker.', 'the control');
+});
+
+test('P8-16: the worker’s job page names a Brazos decision, not the customer’s approval', () => {
+  const code = src('screens/WorkerJobScreen.tsx');
+  const start = code.indexOf("return 'This job was cancelled. Nothing is held for it.';");
+  const from = code.indexOf('}', start) + 1;
+  const end = code.indexOf("if (lifecycle === 'awaiting_approval')", from);
+  assert.ok(start > 0 && end > from, 'the sentences after the cancelled branch');
+  const NAMES = ['payment', 'clientName', 'isReleased', 'lifecycle', 'isRefundFailureRecorded', 'isReleaseRequested', 'isRefundQueued',
+    'isCancellationFeeKept', 'isPayoutOnItsWay', 'waitingOnSetup', 'PAYOUT_SETUP_NOTICE'];
+  const line = new Function(...NAMES, `${code.slice(from, end)}\nreturn undefined;`);
+  const say = (payment, onWay, setup = false) =>
+    line(payment, 'Casey', rules.isReleased, 'completed', () => false, rules.isReleaseRequested, rules.isRefundQueued,
+      rules.isCancellationFeeKept, () => onWay, setup, 'An approved payment is waiting on your payout setup before it can be sent to you.');
+  const released = say({ ...DISPUTE, status: 'released' }, false);
+  const onItsWay = say({ ...DISPUTE, status: 'held', release_requested_at: 'x' }, true);
+  const setup = say({ ...DISPUTE, status: 'held', release_requested_at: 'x' }, true, true);
+  const approved = say({ ...DISPUTE, status: 'held', release_requested_at: 'x' }, false);
+  for (const s of [released, onItsWay, setup, approved]) assert.doesNotMatch(s, CUSTOMER_APPROVAL, s);
+  assert.equal(released, 'Brazos decided the report and the payment was released.');
+  assert.equal(approved, 'Brazos decided the report.');
+  assert.equal(say({ release_reason: 'approved', status: 'released' }, false), 'Casey approved the finished work and the payment was released.', 'the control');
+});
+
+test('P8-16: Review & Tip’s approved lines name a Brazos decision, not the customer’s say-so', () => {
+  const note = expr(once('screens/ReviewAndTipScreen.tsx', /\{released \|\| releaseRequested \? \( <Text style=\{styles\.cardNote\}> \{(.*?)\} <\/Text> \) : null\}/),
+    ['released', 'isPayoutOnItsWay', 'payment']);
+  assert.equal(note(false, () => false, DISPUTE), 'Approved by a Brazos decision.');
+  assert.equal(note(false, () => true, DISPUTE), 'Approved by a Brazos decision. The payment is on its way to the worker and shows as released when the transfer lands.');
+  assert.equal(note(false, () => false, { release_reason: 'approved' }), 'Approved on your say-so.', 'the control');
+});
+
+// ---------------------------------------------------------------------------
+// A2 follow-up 4 (P8-16): the same true words before the hire and on the website.
+// ---------------------------------------------------------------------------
+test('P8-16: the accept confirm, the home explainer and the website say "approved", not "you approve"', async () => {
+  const { acceptOfferConfirmMessage } = await loadModule('lib/offerCopy.ts', {
+    './time': { formatShortDay: () => '' }, './moneyCopy': money,
+  });
+  const message = acceptOfferConfirmMessage({ quote: { priceLabel: '$120', feeLabel: '$9', totalLabel: '$129' }, savedCardLabel: 'Visa ···· 4242' });
+  assert.match(message, /Visa ···· 4242 is charged the total now, and the funds are held in protection until the work is approved\./);
+  assert.doesNotMatch(flat('components/HowBrazosWorks.tsx'), /after you approve/);
+  assert.match(flat('components/HowBrazosWorks.tsx'), /The worker gets it only after the job is approved\./);
+
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const out = mkdtempSync(join(tmpdir(), 'brazos-a2-site-'));
+  try {
+    const built = spawnSync(process.execPath, ['scripts/build-site.mjs', '--out', out], { cwd: root, encoding: 'utf8' });
+    assert.equal(built.status, 0, built.stderr);
+    const support = readFileSync(join(out, 'support.html'), 'utf8');
+    assert.doesNotMatch(support, /until you approve/);
+    assert.match(support, /Your payment is held until the finished work is approved\. It is not insurance\./);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});

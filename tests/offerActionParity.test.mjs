@@ -459,7 +459,7 @@ ${CANCELLATION_DISCLOSURE}`;
   // Card path, the confirm names the saved card: it is charged now — only with a quote.
   assert.equal(
     acceptOfferConfirmMessage({ quote, savedCardLabel: 'Visa ···· 4242' }),
-    `${lines}${selects} Visa ···· 4242 is charged the total now, and the funds are held in protection until you approve the work.${TAIL}`
+    `${lines}${selects} Visa ···· 4242 is charged the total now, and the funds are held in protection until the work is approved.${TAIL}`
   );
   assert.equal(
     acceptOfferConfirmMessage({ quote: null, savedCardLabel: 'Visa ···· 4242' }),

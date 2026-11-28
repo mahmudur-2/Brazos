@@ -447,18 +447,24 @@ export function ApproveOrDispute({
                 {released
                   ? payment.release_reason === 'auto_approved'
                     ? 'Released automatically with no issue reported.'
-                    : 'You approved the work and the payment was released to the worker.'
+                    : payment.release_reason === 'dispute_resolved'
+                      ? 'Released to the worker by a Brazos decision.'
+                      : 'You approved the work and the payment was released to the worker.'
                   : releaseRequested && !isPayoutOnItsWay(payment)
                     ? // Codex R5-A5, R7-A3, R8-A1: approved, but the payout is not on its way (a refund, an issue
                       // reported after the timer, a reversed transfer, a card dispute): the approval alone.
                       payment.release_reason === 'auto_approved'
                       ? 'Approved automatically.'
-                      : 'You approved the work.'
+                      : payment.release_reason === 'dispute_resolved'
+                        ? 'Approved by a Brazos decision.'
+                        : 'You approved the work.'
                   : releaseRequested
                     ? payment.release_reason === 'auto_approved'
                       ? // C4: requested is not released — the word waits for the transfer.
                         'Approved automatically with no issue reported. The payment is on its way to the worker and shows as released when the transfer lands.'
-                      : 'You approved the work. The payment is on its way to the worker and shows as released when the transfer lands.'
+                      : payment.release_reason === 'dispute_resolved'
+                        ? 'Approved by a Brazos decision. The payment is on its way to the worker and shows as released when the transfer lands.'
+                        : 'You approved the work. The payment is on its way to the worker and shows as released when the transfer lands.'
                     : releaseAllowed
                       ? // Tier A (C3, D23): approving REQUESTS the release; the
                         // transfer lands later, so the payment is "on its way".
