@@ -57,6 +57,9 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
 - L1. New completion proof goes to the private bucket `job-proof` (`20261128080000_private_data.sql`);
   after the store build is on the phones, one small migration closes the old public path (the job
   branch of `job_photos_insert`) and the proof already in `job-photos` is removed; review photos stay public.
+- The raw rating totals `profiles.rating_count` and `rating_avg` stay 0 since `private_data`; the values
+  stored before it stay readable until a migration revokes the two columns from `authenticated` (a
+  flagged statement: the owner's click).
 - L2. The postcss advisory waits for an Expo major.
 - L6. Dependabot (on since the repo went public, 2026-11-09) lists 9 alerts (4 high, 4 moderate, 1 low)
   at https://github.com/mahmudur-2/Brazos/security/dependabot. Triaged 2026-11-11 (ledger N6): all in

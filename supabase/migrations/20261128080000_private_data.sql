@@ -27,6 +27,14 @@
 --     on his phone). Now a call whose token names a session (auth.jwt() ->> 'session_id', in every
 --     token the sign-in service issues) that no longer exists in auth.sessions is refused with the
 --     function's own "Not signed in". A call whose claims name no session is unchanged.
+-- R3. Reputation facts follow the profile rule. recompute_profile_rating (restated) keeps the raw
+--     totals profiles.rating_count and rating_avg at 0: they counted every review, a hidden or
+--     blind-period one included, and every signed-in reader may read them. NOT HERE (BACKLOG): the
+--     values stored before this file stay until that account's reviews change; revoking the two
+--     columns from authenticated is a flagged statement. NEW profile_readable(uuid), the
+--     profiles_hide_suspended rule as a function; client_job_stats, worker_job_stats and
+--     profile_review_summaries (restated) answer for a person the caller may not see as for an
+--     unknown id.
 
 begin;
 
@@ -212,5 +220,189 @@ revoke all on function public.register_push_token(text,text) from public, anon, 
 grant execute on function public.register_push_token(text,text) to authenticated;
 comment on function public.register_push_token(text,text) is
   'Binds this phone''s push token to the caller (a phone that changes hands moves to the newest account). S8 R4a (private_data): refused with "Not signed in" when the caller''s token names a session that has ended, so a late registration from a signed-out session cannot take the phone back.';
+
+-- 4. R3: one rule for whose facts a caller may read, and the raw rating totals retired.
+create function public.profile_readable(p_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+  select p_id = auth.uid()
+      or public.is_profile_active(p_id)
+      or exists (select 1 from public.profiles p where p.id = p_id and p.deleted_at is not null)
+      or public.profile_visible(p_id);
+$function$;
+revoke all on function public.profile_readable(uuid) from public, anon, authenticated, service_role;
+comment on function public.profile_readable(uuid) is
+  'S8 R3 (private_data): the profiles_hide_suspended rule as a function, for the definer functions that read another person''s statistics: the caller herself, an active account, a deleted account''s tombstone, or the other party of a job with a hire (profile_visible). No client right: only those functions call it.';
+
+create or replace function public.recompute_profile_rating()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  target uuid := coalesce(new.reviewee_id, old.reviewee_id);
+begin
+  -- S8 R3: the raw totals counted every review, a hidden or blind-period one included, and any
+  -- signed-in reader could read them. Nothing reads them (every rating shown is a revealed summary,
+  -- lib/reviews.ts); they now stay 0 for every account whose reviews change.
+  update public.profiles p
+  set rating_count = 0,
+      rating_avg = 0
+  where p.id = target;
+  return null;
+end;
+$function$;
+
+-- public.client_job_stats(uuid)
+CREATE OR REPLACE FUNCTION public.client_job_stats(p_client_id uuid)
+ RETURNS TABLE(posted bigint, completed bigint, cancelled bigint, cancelled_after_hire bigint, rehires bigint, would_again_yes bigint, would_again_total bigint)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+select public.require_active_caller();
+  select
+    count(*) filter (where status <> 'draft'),
+    count(*) filter (where status = 'completed'),
+    count(*) filter (where status = 'cancelled'),
+    count(*) filter (where status = 'cancelled' and assigned_worker_id is not null),
+    -- D5: rehires — among this client's non-draft jobs that ever had a worker
+    -- assigned, every job beyond a worker's first is a repeat hire.
+    count(*) filter (where status <> 'draft' and assigned_worker_id is not null)
+      - count(distinct assigned_worker_id) filter (where status <> 'draft' and assigned_worker_id is not null),
+    (select count(*)
+       from public.reviews r
+       join public.jobs j on j.id = r.job_id
+      where j.client_id = p_client_id
+        and r.reviewee_id = p_client_id
+        and r.would_again = true
+        and public.review_is_revealed(r.job_id, r.reviewer_id, r.reviewee_id, r.created_at)
+        and public.profile_readable(p_client_id)),
+    (select count(*)
+       from public.reviews r
+       join public.jobs j on j.id = r.job_id
+      where j.client_id = p_client_id
+        and r.reviewee_id = p_client_id
+        and r.would_again is not null
+        and public.review_is_revealed(r.job_id, r.reviewer_id, r.reviewee_id, r.created_at)
+        and public.profile_readable(p_client_id))
+  from public.jobs
+  where client_id = p_client_id
+    and public.profile_readable(p_client_id);
+$function$;
+
+revoke all on function public.client_job_stats(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.client_job_stats(uuid) to authenticated;
+
+comment on function public.client_job_stats(uuid) is
+  'Counted (never estimated) posting history for any client — the JobDetail trust signal, and since R8a (D5) the worker''s look at a customer''s record before bidding: cancellations after a hire, repeat hires, and would-work-for-them-again over REVEALED customer-role reviews only. SECURITY DEFINER because the counts deliberately cover rows the viewer cannot read row-wise. S8 R3 (private_data): a client the caller may not see (profile_readable) is counted as an unknown id: all zeros.';
+
+-- public.worker_job_stats(uuid)
+CREATE OR REPLACE FUNCTION public.worker_job_stats(p_worker uuid)
+ RETURNS TABLE(category text, job_count integer)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+select public.require_active_caller();
+  select j.category::text, count(*)::int
+  from public.jobs j
+  where j.assigned_worker_id = p_worker
+    and j.status = 'completed'
+    and public.profile_readable(p_worker)
+  group by j.category
+  order by count(*) desc, j.category::text asc;
+$function$;
+
+revoke all on function public.worker_job_stats(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.worker_job_stats(uuid) to authenticated;
+
+comment on function public.worker_job_stats(uuid) is
+  'Completed job counts per category for one worker. Aggregate only — exposes no job rows. S8 R3 (private_data): no rows for a worker the caller may not see (profile_readable), as for an unknown id.';
+
+-- public.profile_review_summaries(uuid[],text)
+CREATE OR REPLACE FUNCTION public.profile_review_summaries(p_users uuid[], p_role text DEFAULT 'worker'::text)
+ RETURNS TABLE(user_id uuid, total integer, average numeric, five integer, four integer, three integer, two integer, one integer, shown_average numeric, is_new boolean, completed_jobs integer, on_time_pct numeric)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_m numeric;
+begin
+  perform public.require_active_caller();
+  if p_role not in ('worker', 'customer') then
+    raise exception 'Role must be worker or customer';
+  end if;
+  -- D4: the platform prior m — the average rating over ALL revealed reviews
+  -- of this role, anyone's; 4.5 when the platform has none yet. Computed once
+  -- per call: profile_review_summary's query, verbatim.
+  select avg(r.rating)::numeric into v_m
+  from public.reviews r
+  join public.jobs j on j.id = r.job_id
+  where public.review_is_revealed(r.job_id, r.reviewer_id, r.reviewee_id, r.created_at)
+    and case p_role
+          when 'worker' then j.assigned_worker_id = r.reviewee_id
+          else j.client_id = r.reviewee_id
+        end;
+  v_m := coalesce(v_m, 4.5);
+
+  return query
+  select
+    u.id,
+    -- count(rv.rating), not count(*): a LEFT JOIN row with no review counts 0.
+    count(rv.rating)::integer,
+    round(avg(rv.rating)::numeric, 2),
+    count(rv.rating) filter (where rv.rating = 5)::integer,
+    count(rv.rating) filter (where rv.rating = 4)::integer,
+    count(rv.rating) filter (where rv.rating = 3)::integer,
+    count(rv.rating) filter (where rv.rating = 2)::integer,
+    count(rv.rating) filter (where rv.rating = 1)::integer,
+    -- D4: shrinkage toward the prior with weight 5 — (5m + sum) / (5 + n).
+    (5 * v_m + coalesce(sum(rv.rating), 0)) / (5 + count(rv.rating)),
+    count(rv.rating) < 3,
+    -- completed_jobs: worker_job_stats' predicate (worker role) and
+    -- client_job_stats' completed predicate (customer role), verbatim, so the
+    -- three never disagree.
+    (select count(*)::integer
+       from public.jobs j
+      where case p_role
+              when 'worker' then j.assigned_worker_id = u.id
+              else j.client_id = u.id
+            end
+        and j.status = 'completed'
+        and public.profile_readable(u.id)),
+    -- on_time_pct: the profile column as it stands; null is unknown.
+    (select p.on_time_pct from public.profiles p where p.id = u.id and public.profile_readable(u.id))
+  from (select distinct x as id from unnest(p_users) as x) u
+  -- The single's WHERE (r8a lines 277-285) with r.reviewee_id = u.id and the
+  -- same auth.uid() guard, as a lateral so each id joins only its own rows.
+  left join lateral (
+    select r.rating
+    from public.reviews r
+    join public.jobs j on j.id = r.job_id
+    where r.reviewee_id = u.id
+      and auth.uid() is not null
+      and public.review_is_revealed(r.job_id, r.reviewer_id, r.reviewee_id, r.created_at)
+      and case p_role
+            when 'worker' then j.assigned_worker_id = r.reviewee_id
+            else j.client_id = r.reviewee_id
+          end
+  ) rv on true
+  group by u.id
+  order by u.id;
+end;
+$function$;
+
+revoke all on function public.profile_review_summaries(uuid[],text) from public, anon, authenticated, service_role;
+grant execute on function public.profile_review_summaries(uuid[],text) to authenticated;
+
+comment on function public.profile_review_summaries(uuid[],text) is
+  'n6: the batch form of profile_review_summary for list surfaces (compare bids, worker search, saved workers, search scoring) — one row per distinct id in p_users, ordered by user_id. Same visibility (any signed-in user; refused to anon), same reveal rule (review_is_revealed: counterpart written or 7 days old), same shrinkage — shown_average = (5m + sum)/(5 + n) with m the platform-wide revealed average for the role, 4.5 when the platform has none — and the same is_new under three revealed reviews. completed_jobs (worker_job_stats'' predicate for the worker role, client_job_stats'' completed predicate for the customer role) and on_time_pct (profiles.on_time_pct; null when unknown, never zero) ride along so the client makes one call per list. S8 R3 (private_data): for a person the caller may not see (profile_readable) those two read as for an unknown id: 0 and null.';
 
 commit;

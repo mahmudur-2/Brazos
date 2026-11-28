@@ -67,12 +67,15 @@ select tests.authenticate_as(:'dana');
 select lives_ok($$ select public.delete_my_account() $$, '1a: Dana deletes her account');
 select tests.clear_auth();
 
+-- S8 R3 (private_data): his rating is the revealed summary the app shows (the raw totals stay 0), read by Cal.
+select (select count(*) from public.reviews r where r.id = :'r_by') as r_by_kept \gset
+select tests.authenticate_as(:'cal');
 select is(
-  (select row((select count(*) from public.reviews r where r.id = :'r_by'), p.rating_count, round(p.rating_avg, 1))
-     from public.profiles p where p.id = :'wes'),
+  (select row(:r_by_kept::bigint, s.total, round(s.average, 1)) from public.profile_review_summary(:'wes', 'worker') s),
   row(1::bigint, 1, 5.0),
   '1b: the review she wrote about Wes is still there and still counts in his rating'
 );
+select tests.clear_auth();
 select is(
   array(select r.comment from public.reviews r where r.reviewee_id = :'dana' order by r.comment collate "C"),
   array['M3 Cal about Dana', 'M3 about Dana'],

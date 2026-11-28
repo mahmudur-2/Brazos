@@ -243,7 +243,8 @@ select tests.authenticate_as(:'worker_a');
 select lives_ok($$ select public.create_review((select v from fx where k = 'job1'), (select v from fx where k = 'customer'), 5, 'LIFECYCLE great client') $$,
   'reviews: the worker reviews the customer');
 select tests.authenticate_as(:'customer');
-select ok((select rating_count >= 1 from public.profiles where id = :'worker_a'), 'reviews: the worker''s public aggregate moved');
+-- S8 R3 (private_data): the raw totals on profiles stay 0; the rating people see is the revealed summary.
+select ok((select total >= 1 from public.profile_review_summary(:'worker_a', 'worker')), 'reviews: the worker''s public rating moved');
 
 -- ---------------------------------------------------------------------------
 -- H. AUTO-RELEASE — the 72h clock on job2 (auto_release_due_payments, the

@@ -4765,6 +4765,7 @@ export type Database = {
         Returns: boolean
       }
       posting_paused: { Args: never; Returns: boolean }
+      profile_readable: { Args: { p_id: string }; Returns: boolean }
       profile_review_summaries: {
         Args: { p_role?: string; p_users: string[] }
         Returns: {

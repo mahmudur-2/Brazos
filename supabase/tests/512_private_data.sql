@@ -9,7 +9,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(21);
+select plan(29);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated, service_role;
@@ -153,6 +153,47 @@ select throws_ok($$ select public.register_push_token('ExponentPushToken[pd-shar
 select tests.clear_auth();
 select is((select user_id from public.push_tokens where token = 'ExponentPushToken[pd-shared]'), :'stu'::uuid,
   '3d: the phone stays Stu''s, so Bea''s message previews never reach it');
+
+-- ---------------------------------------------------------------------------
+-- 4. R3: reputation facts follow the profile rule. The raw totals on profiles (rating_count,
+--    rating_avg) counted every review, a hidden or blind-period one included; they now stay 0 (the app
+--    shows only the revealed summaries). The job statistics of a suspended account answer a stranger
+--    exactly as an unknown id does; a former hire still sees them.
+--    THE CAST of this part: Ada (admin), Carl (a customer who is suspended), Vic (a worker who is
+--    suspended), Fay (hired Vic once). Stu is the stranger; Wade worked for Carl.
+-- ---------------------------------------------------------------------------
+select tests.create_user('pd.ada@brazos.test',  'Ada Admin')     as ada  \gset
+select tests.create_user('pd.carl@brazos.test', 'Carl Customer') as carl \gset
+select tests.create_user('pd.vic@brazos.test',  'Vic Worker')    as vic  \gset
+select tests.create_user('pd.fay@brazos.test',  'Fay Former')    as fay  \gset
+update public.profiles set is_admin = true where id = :'ada';
+update public.profiles set on_time_pct = 90 where id = :'vic';
+insert into fx values ('ada', :'ada'), ('carl', :'carl'), ('vic', :'vic'), ('fay', :'fay');
+insert into public.jobs (client_id, title, status, assigned_worker_id, completed_at) values (:'fay', 'PD fay hired vic', 'completed', :'vic', now())
+  returning id as j_fv \gset
+insert into public.jobs (client_id, title, status, assigned_worker_id, completed_at) values (:'carl', 'PD carl hired wade', 'completed', :'wade', now())
+  returning id as j_cw \gset
+insert into public.reviews (job_id, reviewer_id, reviewee_id, rating, comment) values (:'j_fv', :'fay', :'vic', 2, 'PD a review still in its blind period');
+select is((select row(rating_count, rating_avg) from public.profiles where id = :'vic'), row(0, 0::numeric(3,2)),
+  '4a: a new review leaves the raw totals at 0, so they never tell its hidden score');
+select tests.authenticate_as(:'ada');
+select lives_ok($$ select public.ban_user((select v from fx where k = 'carl')) $$, '4b: the admin suspends Carl (guard)');
+select lives_ok($$ select public.ban_user((select v from fx where k = 'vic')) $$, '4c: the admin suspends Vic (guard)');
+select tests.authenticate_as(:'stu');
+select is((select to_jsonb(s) from public.client_job_stats(:'carl') s), (select to_jsonb(s) from public.client_job_stats(gen_random_uuid()) s),
+  '4d: a stranger reads a suspended customer''s job statistics exactly as an unknown id''s');
+select is((select count(*) from public.worker_job_stats(:'vic')), 0::bigint,
+  '4e: a stranger reads no completed-job counts of a suspended worker, as for an unknown id');
+select is((select row(s.completed_jobs, s.on_time_pct) from public.profile_review_summaries(array[:'vic']::uuid[]) s),
+          (select row(s.completed_jobs, s.on_time_pct) from public.profile_review_summaries(array[gen_random_uuid()]) s),
+  '4f: a stranger reads a suspended worker''s completed count and on-time record as an unknown id''s');
+select tests.authenticate_as(:'fay');
+select is((select row(s.completed_jobs, s.on_time_pct) from public.profile_review_summaries(array[:'vic']::uuid[]) s), row(1, 90::numeric),
+  '4g: the customer who hired him still reads them (guard)');
+select tests.authenticate_as(:'wade');
+select is((select completed from public.client_job_stats(:'carl')), 1::bigint,
+  '4h: the worker she hired still reads the customer''s statistics (guard)');
+select tests.clear_auth();
 
 select * from finish();
 rollback;
