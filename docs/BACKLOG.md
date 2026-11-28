@@ -76,6 +76,7 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
 
 ## Other open items
 
+- A private photo or video that is still being signed, or that cannot be signed, shows an empty box (and the video tile still shows Play): add a loading and an 'unavailable' state.
 - `job-photos` and `avatars` buckets are public with permanent unauthenticated URLs on staging, by
   decision (D-20261108-12). Do not fix through the dashboard's "Remove policy" button; batch with
   the media item below.
