@@ -9,7 +9,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(50);
+select plan(54);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated, service_role;
@@ -180,6 +180,22 @@ values (:'fio', true, now() - interval '3 days', now() - interval '3 days', now(
 insert into public.account_cleanups (user_id, next_attempt_at) values (:'una', now()) returning id as una_row \gset
 select is((select array_agg(c.id) from public.claim_account_cleanups(1) c), array[:'una_row'::uuid],
   '2l: an unfinished row is claimed before a finished row whose files step is open, even an older one');
+-- A profile photo lives one level deep (<id>/avatar.<ext>, the app's only path since its first build):
+-- the timer empties only that level, so a deeper file is refused, on insert and on update.
+select tests.authenticate_as(:'olive');
+select throws_ok($$ insert into storage.objects (bucket_id, name) values ('avatars', (select v from fx where k = 'olive') || '/deep/avatar.jpg') $$,
+  '42501', 'new row violates row-level security policy for table "objects"',
+  '2m: a profile photo in a folder below one''s own is refused');
+select lives_ok($$ insert into storage.objects (bucket_id, name) values ('avatars', (select v from fx where k = 'olive') || '/avatar.jpg') $$,
+  '2n: the app''s own path still uploads (guard)');
+select lives_ok($$ insert into storage.objects (bucket_id, name) values ('avatars', (select v from fx where k = 'olive') || '/avatar.jpg')
+  on conflict (name, bucket_id) do update set metadata = '{}'::jsonb $$,
+  '2o: a new photo over the old one (the app''s upsert) still passes (guard)');
+select throws_ok($$ update storage.objects set name = (select v from fx where k = 'olive') || '/lower/avatar.jpg'
+  where bucket_id = 'avatars' and name = (select v from fx where k = 'olive') || '/avatar.jpg' $$,
+  '42501', 'new row violates row-level security policy for table "objects"',
+  '2p: nor can a photo be moved one level down');
+select tests.clear_auth();
 
 -- ---------------------------------------------------------------------------
 -- 3. R4a: a phone's push registration counts only while the session that sent it is still signed in,

@@ -23,6 +23,8 @@
 --     open a try counts and keeps its reason, as a failed customer try does. delete_my_account and
 --     account_cleanup_guard are unchanged. account_cleanup_attention (restated) also lists a files step
 --     still open an hour after the deletion (code cleanup_files_open), so it reaches the owner's list.
+--     avatars_insert and avatars_update (altered, their rules kept) take a file only one level deep
+--     (<id>/<file>, the app's only path since its first build), the level the timer empties.
 -- R4a. register_push_token (restated): the last write won, so a registration of the person who signed
 --     out that landed after the next person's bound the shared phone back to her (her message previews
 --     on his phone). Now a call whose token names a session (auth.jwt() ->> 'session_id', in every
@@ -95,6 +97,24 @@ create policy avatars_delete_own on storage.objects for delete to authenticated 
   bucket_id = 'avatars'
   and (storage.foldername(name))[1] = (select auth.uid())::text
 );
+-- S8 review: a photo deeper than <id>/<file> would outlive the files step (the timer lists one level).
+alter policy avatars_insert on storage.objects with check (
+  bucket_id = 'avatars'
+  and (storage.foldername(name))[1] = (auth.uid())::text
+  and array_length(storage.foldername(name), 1) = 1
+  and public.is_active_user()
+);
+alter policy avatars_update on storage.objects
+  using (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = (auth.uid())::text
+  )
+  with check (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = (auth.uid())::text
+    and array_length(storage.foldername(name), 1) = 1
+    and public.is_active_user()
+  );
 
 alter table public.account_cleanups add column files_done boolean not null default false;
 comment on column public.account_cleanups.files_done is
