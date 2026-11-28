@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Directory, Paths } from 'expo-file-system';
+import * as Notifications from 'expo-notifications';
 import { draftStorageKey, LEGACY_DRAFT_STORAGE_KEY, setDraftWriter } from './postJobDraft';
 import { unregisterPushToken } from './pushNotifications';
 import { SHARE_DIR_NAME } from './sharing';
@@ -127,7 +128,8 @@ function deleteDirectory(dir: Directory): void {
  *     (DEVICE_OWNER_KEY): the shared-photo copies (share-cache), the photo
  *     picker's copies (Caches/ImagePicker, and its files at the top of the
  *     cache folder), expo-image's disk and memory caches, and the signed
- *     photo links kept in memory (lib/storage.ts).
+ *     photo links kept in memory (lib/storage.ts), and the notifications
+ *     already delivered to this phone.
  * Kept on purpose: the push keys (needed to finish a push unregister), the
  * theme, the mode and setup flags and the legal-version cache (an id and
  * flags, no personal content). The query cache is emptied by App.tsx
@@ -173,6 +175,8 @@ export async function forgetDevice(currentUserId: string | null): Promise<boolea
         throw new Error('the image cache was not cleared');
       }
     }),
+    // A3: the previous person's delivered pushes (a message preview among them) leave Notification Center.
+    await proven(() => Notifications.dismissAllNotificationsAsync()),
   ];
   const cachesGone = steps.every(Boolean);
   // Recorded only when every cache step is proven, so a failure runs again next time.

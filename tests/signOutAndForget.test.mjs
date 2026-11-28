@@ -83,7 +83,7 @@ function fileSystem(paths) {
 }
 
 async function loadSignOut({ auth, storage = new FakeAsyncStorage(), files = fileSystem([]), image = null, unregister }) {
-  const state = { unregistered: 0, signedUrlsCleared: 0, order: [] };
+  const state = { unregistered: 0, signedUrlsCleared: 0, notificationsDismissed: 0, order: [] };
   const draft = await loadModule('lib/postJobDraft.ts', {
     '@react-native-async-storage/async-storage': { default: storage },
     './dialog': { alertAsync: async () => {} },
@@ -95,6 +95,7 @@ async function loadSignOut({ auth, storage = new FakeAsyncStorage(), files = fil
   const signOut = await loadModule('lib/signOut.ts', {
     '@react-native-async-storage/async-storage': { default: storage },
     'expo-file-system': files.module,
+    'expo-notifications': { dismissAllNotificationsAsync: async () => void (state.notificationsDismissed += 1) },
     './postJobDraft': draft,
     './pushNotifications': {
       unregisterPushToken: unregister ?? (async () => { state.unregistered += 1; state.order.push('unregister'); }),
@@ -220,6 +221,21 @@ test('R7-d: a removal that fails says so and runs again at the next launch', asy
     refuse = false;
     assert.equal(await signOut.forgetDevice(null), true);
     assert.equal(storage.map.has(DRAFT('b')), false);
+  } finally {
+    restore();
+  }
+});
+
+test('A3: when the person changes, the notifications already on the phone go; the same person at launch keeps them', async () => {
+  const storage = new FakeAsyncStorage({ 'brazos.deviceOwner.v1': 'b' });
+  const { signOut, state, restore } = await loadSignOut({ auth: {}, storage });
+  try {
+    assert.equal(await signOut.forgetDevice('b'), true);
+    assert.equal(state.notificationsDismissed, 0, 'the same person: nothing to forget');
+    assert.equal(await signOut.forgetDevice(null), true);
+    assert.equal(state.notificationsDismissed, 1, 'signed out: the previous person’s notifications go');
+    assert.equal(await signOut.forgetDevice('c'), true);
+    assert.equal(state.notificationsDismissed, 2, 'the next person signs in: they go again');
   } finally {
     restore();
   }
