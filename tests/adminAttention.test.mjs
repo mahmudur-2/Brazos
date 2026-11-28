@@ -136,12 +136,12 @@ test('a failure: a sentence the server raised (P0001) shows unchanged; every oth
   rpcAnswer = { data: null, error: { code: 'P0001', message: REFUSED, details: null, hint: null }, status: 400 };
   assert.deepEqual(await attention.fetchAttention(), { data: [], error: REFUSED });
   rpcCalls.length = 0;
-  assert.deepEqual(await attention.decideIssue('job-1', 'customer'), { error: REFUSED });
+  assert.deepEqual(await attention.decideIssue('job-1', 'customer', 'k-1'), { error: REFUSED });
   rpcAnswer = { data: null, error: null, status: 204 };
-  assert.deepEqual(await attention.decideIssue('job-1', 'worker'), { error: null });
+  assert.deepEqual(await attention.decideIssue('job-1', 'worker', 'k-1'), { error: null });
   assert.deepEqual(rpcCalls, [
-    ['admin_decide_issue', { p_job_id: 'job-1', p_in_favour_of: 'customer' }],
-    ['admin_decide_issue', { p_job_id: 'job-1', p_in_favour_of: 'worker' }],
+    ['admin_decide_line', { p_job_id: 'job-1', p_key: 'k-1', p_in_favour_of: 'customer' }],
+    ['admin_decide_line', { p_job_id: 'job-1', p_key: 'k-1', p_in_favour_of: 'worker' }],
   ]);
 });
 
@@ -359,6 +359,31 @@ test('a decision the server refuses: its sentence as it is, then the list is rea
   real.io.decide = attention.decideIssue;
   await attention.runDecision(line({ ...DECIDING, decisions: ['customer'] }), 'customer', real.io);
   assert.deepEqual(real.log.slice(-3), [`alert Could not refund: ${REFUSED}`, 'reload', 'busy issue:job-7 false']);
+});
+
+test('S5 (P2-03): a decision names the card it was read from: rpc admin_decide_line with the line\'s key', async () => {
+  rpcCalls.length = 0;
+  rpcAnswer = { data: null, error: null, status: 204 };
+  const run = decisionIo();
+  run.io.decide = attention.decideIssue;
+  await attention.runDecision(line({ ...DECIDING, decisions: ['worker'] }), 'worker', run.io);
+  assert.deepEqual(rpcCalls, [['admin_decide_line', { p_job_id: 'job-7', p_key: 'issue:job-7', p_in_favour_of: 'worker' }]]);
+});
+
+test('S5 (P2-09): "close" draws "Close Report", its confirmation says no money moves, a refusal is "Could not close"', async () => {
+  const closing = line({ ...DECIDING, decisions: ['close'], decision_note: 'Nothing is left to pay or refund, so the report can only be closed.' });
+  assert.deepEqual(attention.attentionCard(closing).buttons, [{ side: 'close', label: 'Close Report' }]);
+  const REFUSED = 'This decision is not open for this job now. Reload the list.';
+  const run = decisionIo({ error: REFUSED });
+  await attention.runDecision(closing, 'close', run.io);
+  assert.deepEqual(run.log, [
+    'busy issue:job-7 true',
+    'confirm Close the report? / Nothing is left to pay or refund. This closes the report and moves no money. You cannot undo it. / Close',
+    'decide job-7 close',
+    `alert Could not close: ${REFUSED}`,
+    'reload',
+    'busy issue:job-7 false',
+  ]);
 });
 
 test('B7 R1: a decision Brazos never answered is "Not sure it went through", never "Could not refund/pay"; the list is read again', async () => {

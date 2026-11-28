@@ -94,6 +94,17 @@ begin
   return v_out;
 end $$;
 
+-- S5 (P2-08, 20261128040000_admin_decision_exact): the customer may no longer report a job Brazos
+-- decided. A second issue on such a job is the runner's row, as open_job_dispute writes it (SURGERY):
+-- the developer's way to decide it again, the vehicle of W3-W27 and X31.
+create or replace function tests.if_dispute_again(p_job uuid) returns text language plpgsql as $$
+begin
+  insert into public.job_disputes (job_id, payment_id, opened_by, reason)                          -- SURGERY
+  select p_job, p.id, (select fx.v from fx where fx.k = 'customer'), 'other'
+    from public.payments p where p.job_id = p_job and p.kind = 'job_payment' and p.status not in ('failed', 'voided');
+  return 'ok: open';
+end $$;
+
 create or replace function tests.if_record(p_pid uuid, p_kind text, p_ref text) returns text language sql as $$
   select tests.if_try(format('select public.record_settlement_sent(%L, %L, %L, %s)::text', p_pid, p_kind, p_ref,
     (select case when p_kind = 'refund' then refund_cents else transfer_cents end from public.payments where id = p_pid)))
@@ -325,7 +336,8 @@ select (public.resolve_job_dispute(:'jw1', 'customer')).refund_cents as w1rc \gs
 select public.settlement_send_begin(:'pw1', 'refund', 0, (select refund_cents from public.payments where id = :'pw1')) as w1b \gset
 select is(tests.if_record(:'pw1', 'refund', 're_if_w1_0001'), 'ok: true',
   'W1: the full refund is sent and recorded; its charge.refunded has not come');
-select is(tests.if_dispute(:'jw1'), 'ok: open', 'W2: the customer opens a second issue');
+select is(tests.if_dispute(:'jw1'), 'error: Brazos already decided an issue on this job, so it cannot be reported again.', 'W2: the customer cannot open a second issue (S5, P2-08); the developer opens it by hand');
+select tests.if_dispute_again(:'jw1') as w1d2 \gset
 select is(tests.if_try(format('select (public.resolve_job_dispute(%L, %L)).transfer_cents::text', :'jw1', 'worker')),
   'error: A refund to the customer was sent or may have been sent. A decision cannot change the refund amount until Stripe shows that amount as refunded. Look in Stripe: refund the difference by hand there, or use settlement_send_reopen if the refund does not exist. Then decide again.',
   'W3: the owner cannot decide it for the worker');
@@ -341,7 +353,7 @@ select (public.resolve_job_dispute(:'jw2', 'customer')).refund_cents as w2rc \gs
 select is(public.settlement_send_begin(:'pw2', 'refund', 0, (select refund_cents from public.payments where id = :'pw2')), true, 'W5: lost-response order: the refund send begins');
 select is(public.record_settlement_result(:'pw2', 'refund', 0, 'same_key', 'no answer: timeout'), true,
   'W6: and its answer is lost');
-select tests.if_dispute(:'jw2') as w2d2 \gset
+select tests.if_dispute_again(:'jw2') as w2d2 \gset
 select is(tests.if_try(format('select (public.resolve_job_dispute(%L, %L)).transfer_cents::text', :'jw2', 'worker')),
   'error: A refund to the customer was sent or may have been sent. A decision cannot change the refund amount until Stripe shows that amount as refunded. Look in Stripe: refund the difference by hand there, or use settlement_send_reopen if the refund does not exist. Then decide again.',
   'W7: a second issue cannot be decided for the worker');
@@ -355,7 +367,7 @@ select id as pw3 from public.payments where job_id = :'jw3' and kind = 'job_paym
 select tests.if_dispute(:'jw3') as w3d1 \gset
 select (public.resolve_job_dispute(:'jw3', 'customer')).refund_cents as w3rc \gset
 select ok(exists (select 1 from public.refunds_due where id = :'pw3'), 'W9: control: the refund is queued, its send not begun');
-select tests.if_dispute(:'jw3') as w3d2 \gset
+select tests.if_dispute_again(:'jw3') as w3d2 \gset
 select is(tests.if_try(format('select (public.resolve_job_dispute(%L, %L)).refund_cents::text', :'jw3', 'worker')), 'ok: 0',
   'W10: the owner decides the second issue for the worker: the unsent refund is withdrawn');
 select ok(exists (select 1 from public.transfers_due where id = :'pw3') and not exists (select 1 from public.refunds_due where id = :'pw3'),
@@ -374,7 +386,8 @@ select tests.if_event('evt_if_w4_cr1', 'charge.refunded', jsonb_build_object(
 select is((select status::text || ' / ' || refunded_cents::text || ' / ' || coalesce(refund_cents, 0)::text
              from public.payments where id = :'pw4'),
   'partially_refunded / 60 / 0', 'W12: partial-refund control: 60 cents refunded and recorded, no refund asked by the app (refund_cents 0)');
-select is(tests.if_dispute(:'jw4'), 'ok: open', 'W13: the customer opens an issue later');
+select is(tests.if_dispute(:'jw4'), 'error: Brazos already decided an issue on this job, so it cannot be reported again.', 'W13: the customer cannot open an issue later (S5, P2-08); the developer opens it by hand');
+select tests.if_dispute_again(:'jw4') as w4d2 \gset
 select is(tests.if_try(format('select (public.resolve_job_dispute(%L, %L)).transfer_cents::text', :'jw4', 'worker')),
   'ok: ' || (select (amount_cents - platform_fee_cents)::text from public.payments where id = :'pw4'),
   'W14: the owner decides it for the worker');
@@ -443,7 +456,7 @@ select tests.if_event('evt_if_w7_cr', 'charge.refunded', jsonb_build_object(
 select is((select status::text || ' / ' || (refunded_cents = charge_amount_cents)::text || ' / ' || (refund_ref is not null)::text
              from public.payments where id = :'pw7'),
   'refunded / true / true', 'W25: the full refund is sent, recorded and its charge.refunded has come');
-select tests.if_dispute(:'jw7') as w7d2 \gset
+select tests.if_dispute_again(:'jw7') as w7d2 \gset
 select is(left(tests.if_try(format('select (public.resolve_job_dispute(%L, %L)).transfer_cents::text', :'jw7', 'worker')), 4),
   'ok: ', 'W26: a second issue decided for the worker passes');
 select ok(not exists (select 1 from public.transfers_due where id = :'pw7'),
@@ -632,7 +645,7 @@ select tests.if_refunded('evt_if_xc', :'pxc', 60, 're_if_xc_hand') as xc \gset
 select is(exists (select 1 from public.refunds_due where id = :'pxc')::text || ' / ' || tests.if_refund_lines(:'pxc'),
   'false / refund_partly_landed',
   'X30: (c) the full refund is not sent on top of the 60 cents; it is listed for a person');
-select tests.if_dispute(:'jxc') as xcd2 \gset
+select tests.if_dispute_again(:'jxc') as xcd2 \gset
 select is(tests.if_try(format('select (public.resolve_job_dispute(%L, %L)).transfer_cents::text', :'jxc', 'worker')),
   'ok: ' || (select (amount_cents - platform_fee_cents)::text from public.payments where id = :'pxc'),
   'X31: (c) a second issue decided for the worker passes: the app never sent a refund');

@@ -123,7 +123,9 @@ select is((select string_agg(code, ',' order by code) from public.payment_attent
 -- §2. The worker side is refused and writes nothing.
 -- ---------------------------------------------------------------------------
 select tests.authenticate_as(:'ada');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'worker') $$, :'s1'), 'P0001',
+-- S5 (509): the decision names the card it was read from (its key).
+select throws_ok(format($$ select public.admin_decide_line(%L, (select a.key from public.admin_attention() a where a.job_id = %L and a.code = 'job_closed_money_held'), 'worker') $$,
+                        :'s1', :'s1'), 'P0001',
   'This decision is not open for this job now. Reload the list.',
   '2a: the worker of a cancelled job whose work started is refused, in the existing refusal form');
 select tests.clear_auth();
@@ -134,7 +136,8 @@ select is(tests.o1h_money('S1') || ' ' || (select count(*) from public.admin_dec
 -- §3. The refund gives back the whole charge.
 -- ---------------------------------------------------------------------------
 select tests.authenticate_as(:'ada');
-select lives_ok(format($$ select public.admin_decide_issue(%L, 'customer') $$, :'s2'), '3a: guard: Ada refunds the customer of S2');
+select lives_ok(format($$ select public.admin_decide_line(%L, (select a.key from public.admin_attention() a where a.job_id = %L and a.code = 'job_closed_money_held'), 'customer') $$,
+                       :'s2', :'s2'), '3a: guard: Ada refunds the customer of S2');
 select tests.clear_auth();
 select is((select p.amount_cents || '+' || p.customer_fee_cents || '+' || p.tax_cents || ' refund ' || p.refund_cents
                   || ' transfer ' || coalesce(p.transfer_cents, 0) || ' ' || p.refund_reason

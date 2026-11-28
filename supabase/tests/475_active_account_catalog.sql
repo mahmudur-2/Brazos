@@ -362,7 +362,8 @@ insert into access_pins values
   ('public.cancel_job(uuid,text)',                                          '62ec149684acf7fa8534c18c250de4b9'),
   ('public.lock_account(uuid,boolean)',                                     'a1c2ed239cd56f2d35bf397241fc1c6f'),
   ('public.settle_offers_of_suspended(uuid)',                               'e15a8efe490ecc4729398b92654f151d'),
-  ('public.ban_user(uuid,uuid)',                                            '770725f8d7acb99d6155cb156b5268ec'),
+  -- S5 (admin_decision_exact) restates ban_user (P2-02), pinned here from that file on.
+  ('public.ban_user(uuid,uuid)',                                            '7840ceb582fcd709e22ab76202066685'),
   ('public.unban_user(uuid)',                                               '385ed3ae350a20cb7d97d321f6d1719b'),
   ('public.my_pending_offers()',                                            'cbef43ad1a9726805d90dc246a53df78'),
   ('public.admin_open_reports_v2()',                                        '6b847d0af3af8406771f3bfafaf2d22b'),
@@ -396,9 +397,12 @@ insert into access_pins values
   -- O1 (job_work_starts, admin_attention): the recorder, the list, the decision and the notice timer.
   ('public.record_job_work_start()',                                        'f0f18115bbad15b8592396b962d8038c'),
   ('public.admin_attention_lines()',                                        '0056ed15b5338e5ba70bd48978030b5e'),
-  ('public.admin_issue_options(uuid,uuid)',                                 '9cb81252e7d2cf0e67753d753a7cb696'),
-  ('public.admin_attention()',                                              'e2f74c9383eb46e3376431320eed1a17'),
-  ('public.admin_decide_issue(uuid,text)',                                  '7f5fa48481d00a380426ed2ef381a97d'),
+  -- S5 (admin_decision_exact) restates the options, the list and the old decision (now refusing), and
+  -- adds the decision on the card the admin read; pinned here from that file on.
+  ('public.admin_issue_options(uuid,uuid)',                                 '781bb3502ac628151765746626f5f10e'),
+  ('public.admin_attention()',                                              '47d35332f0b8970c7c0b27362b9c451b'),
+  ('public.admin_decide_issue(uuid,text)',                                  '38c2e2131e949fdd3fb8d4e503e64905'),
+  ('public.admin_decide_line(uuid,text,text)',                              'b1134a1632021ff72fbb9e71ea53749b'),
   ('public.notify_attention_admins()',                                      '0ec35c8530ec9fe65ceec987bb612966'),
   ('public.install_admin_attention_schedule()',                             'ed9b8d5a3175ada46c79f1859fb80842'),
   ('public.refuse_admin_decision_change()',                                 'fff2268ca62a2c4cea9b310a97c0da54'),
@@ -417,8 +421,8 @@ $f$;
 
 select is(
   (select count(*) || ' pinned; broken: ' || coalesce(pg_temp.access_pins_broken(), 'none') from access_pins),
-  '44 pinned; broken: none',
-  '6a: A8-06: each of the 44 functions the access lane writes on purpose (the fingerprint helper included; O1''s eight and the code map O1 restates) has the definition (body, settings, shape) it was reviewed with'
+  '45 pinned; broken: none',
+  '6a: A8-06: each of the 45 functions the access lane writes on purpose (the fingerprint helper included; O1''s eight, the code map O1 restates, and S5''s admin_decide_line) has the definition (body, settings, shape) it was reviewed with'
 );
 
 -- The red control: one setting added to begin_tip_payment, its body untouched, is named.

@@ -652,12 +652,20 @@ begin
   return v_begun::text || '/' || public.record_settlement_result(p_pid, 'refund', 0, 'same_key', 'no answer: timeout')::text;
 end $$;
 
--- The customer opens an issue and the owner decides it.
+-- The customer opens an issue and the owner decides it. S5 (P2-08, 20261128040000_admin_decision_exact):
+-- open_job_dispute refuses a job Brazos already decided, so a second report on a decided job is
+-- the runner's row, as open_job_dispute writes it (SURGERY): the developer's way to decide it again.
 create or replace function tests.rf_decide(p_job uuid, p_side text) returns text language plpgsql as $$
 begin
-  perform tests.authenticate_as((select v from fx where k = 'customer'));
-  perform public.open_job_dispute(p_job, 'other');
-  perform tests.clear_auth();
+  if exists (select 1 from public.job_disputes d where d.job_id = p_job and d.status = 'resolved') then
+    insert into public.job_disputes (job_id, payment_id, opened_by, reason)                          -- SURGERY
+    select p_job, p.id, (select v from fx where k = 'customer'), 'other'
+      from public.payments p where p.job_id = p_job and p.kind = 'job_payment' and p.status not in ('failed', 'voided');
+  else
+    perform tests.authenticate_as((select v from fx where k = 'customer'));
+    perform public.open_job_dispute(p_job, 'other');
+    perform tests.clear_auth();
+  end if;
   return tests.rf_try(format('select (public.resolve_job_dispute(%L, %L)).refund_cents::text', p_job, p_side));
 end $$;
 

@@ -7,6 +7,8 @@
 -- leaves one insert-only record, and its line leaves the list. The notice timer is 504; the cancelled
 -- held payment on the product path is 505 (refund only), and here J2 (a recorded start) offers the
 -- customer only.
+-- S5 (20261128040000_admin_decision_exact.sql, proof 509): the decision is admin_decide_line(job, the
+-- card's key, side), and admin_decide_issue decides nothing; transfer_issue_open offers no decision.
 --
 -- THE CAST: Ada and Abe (active admins; Ada is also the customer of one job), Bob (banned admin), Nia
 -- (no admin), Cora (customer), Wade (worker), Dell (a worker whose account is deleted), and the runner
@@ -113,23 +115,35 @@ update public.payments set chargeback_at = now() where job_id = :'j13';         
 select tests.o1a_job('V', :'cora', :'wade', 'cancelled', false) as jv \gset
 update public.payments set status = 'voided', intent_cancel_at = now() - interval '2 hours'
  where job_id = :'jv';                                                                         -- SURGERY
+-- S5: the key of each job's card, read by the runner (admin_attention_lines is no client's door); J9 has
+-- no deciding card, so its key is its transfer_reversed line's.
+select (select key from public.admin_attention_lines() where job_id = :'j1' and code = 'issue_open') as k1,
+       (select key from public.admin_attention_lines() where job_id = :'j2' and code = 'job_closed_money_held') as k2,
+       (select key from public.admin_attention_lines() where job_id = :'j3' and code = 'issue_open') as k3,
+       (select key from public.admin_attention_lines() where job_id = :'j4' and code = 'issue_open') as k4,
+       (select key from public.admin_attention_lines() where job_id = :'j8' and code = 'issue_open') as k8,
+       (select key from public.admin_attention_lines() where job_id = :'j9' and code = 'transfer_reversed') as k9,
+       (select key from public.admin_attention_lines() where job_id = :'j11' and code = 'issue_no_show') as k11,
+       (select key from public.admin_attention_lines() where job_id = :'j12' and code = 'issue_open') as k12,
+       (select key from public.admin_attention_lines() where job_id = :'j13' and code = 'issue_no_show') as k13 \gset
 
 -- ---------------------------------------------------------------------------
 -- §0. The doors and the tables.
 -- ---------------------------------------------------------------------------
 select is((select string_agg(f || ':' || r, ', ' order by f, r)
              from unnest(array['public.admin_attention()', 'public.admin_decide_issue(uuid,text)',
-                               'public.admin_attention_lines()', 'public.admin_issue_options(uuid,uuid)',
+                               'public.admin_decide_line(uuid,text,text)', 'public.admin_attention_lines()', 'public.admin_issue_options(uuid,uuid)',
                                'public.refuse_admin_decision_change()', 'public.notify_attention_admins()',
                                'public.install_admin_attention_schedule()']) f,
                   unnest(array['anon', 'authenticated', 'service_role']) r
             where has_function_privilege(r, f::regprocedure, 'EXECUTE')),
-  'public.admin_attention():authenticated, public.admin_decide_issue(uuid,text):authenticated, public.install_admin_attention_schedule():service_role',
+  'public.admin_attention():authenticated, public.admin_decide_issue(uuid,text):authenticated, public.admin_decide_line(uuid,text,text):authenticated, public.install_admin_attention_schedule():service_role',
   '0a: the app may call the list and the decision; the helpers and the timer are no client''s door (the timer runs as its owner); the service role may run the installer');
 select is((select string_agg(p.proname || ' ' || p.prosecdef::text || ' ' || coalesce(public.active_guard_problem(p.oid), 'guard first')
                              || ' ' || array_to_string(p.proconfig, ','), ', ' order by p.proname)
-             from pg_proc p where p.oid in ('public.admin_attention()'::regprocedure, 'public.admin_decide_issue(uuid,text)'::regprocedure)),
-  'admin_attention true guard first search_path=public, pg_temp, admin_decide_issue true guard first search_path=public, pg_temp',
+             from pg_proc p where p.oid in ('public.admin_attention()'::regprocedure, 'public.admin_decide_issue(uuid,text)'::regprocedure,
+                                            'public.admin_decide_line(uuid,text,text)'::regprocedure)),
+  'admin_attention true guard first search_path=public, pg_temp, admin_decide_issue true guard first search_path=public, pg_temp, admin_decide_line true guard first search_path=public, pg_temp',
   '0b: both app doors are SECURITY DEFINER with a pinned search_path and the guard as their first statement');
 select is((select string_agg(c.relname || ' ' || c.relrowsecurity::text || ' '
                              || (select count(*) from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)::text || ' '
@@ -151,18 +165,18 @@ select is(pg_get_function_result('public.admin_attention()'::regprocedure),
 select tests.authenticate_anon();
 select throws_ok($$ select count(*) from public.admin_attention() $$, '42501',
   'permission denied for function admin_attention', '1a: anon may not read the list');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'customer') $$, :'j1'), '42501',
-  'permission denied for function admin_decide_issue', '1b: anon may not decide');
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'customer') $$, :'j1', :'k1'), '42501',
+  'permission denied for function admin_decide_line', '1b: anon may not decide');
 select tests.authenticate_as(:'nia');
 select throws_ok($$ select count(*) from public.admin_attention() $$, 'P0001',
   'Only admins may see this list', '1c: a signed-in person who is no admin may not read the list');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'customer') $$, :'j1'), 'P0001',
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'customer') $$, :'j1', :'k1'), 'P0001',
   'Only admins may decide issues', '1d: … nor decide');
 select tests.authenticate_as(:'bob');
 select throws_ok($$ select count(*) from public.admin_attention() $$, 'P0001',
   'This account has been suspended for violating the Brazos community rules. Contact support if you think this is a mistake.',
   '1e: a banned admin is refused by the guard, before the list');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'customer') $$, :'j1'), 'P0001',
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'customer') $$, :'j1', :'k1'), 'P0001',
   'This account has been suspended for violating the Brazos community rules. Contact support if you think this is a mistake.',
   '1f: … and before a decision');
 select tests.clear_auth();
@@ -181,7 +195,7 @@ select is(tests.o1a_lines(array['j_j1', 'j_j2', 'j_j3', 'j_j4']),
   '2a: an issue on a finished job offers both sides; a cancelled held payment the customer only, also with a recorded start (and says why); the admin''s own job nothing (and says why); a card dispute drops the worker (and says why)');
 select is(tests.o1a_lines(array['j_j5', 'j_j6', 'j_j7', 'j_j8']),
   'j_j5 issue_open {} A payment to the worker | '
-  'j_j5 transfer_issue_open {} A payment to the worker | '
+  'j_j5 transfer_issue_open {} Decide this on the card | '
   'j_j6 issue_open {} This job is not finished | '
   'j_j7 issue_open {} A refund to the customer | '
   'j_j8 issue_open {customer} The worker''s account was',
@@ -256,35 +270,35 @@ select tests.clear_auth();
 -- §3. The decision.
 -- ---------------------------------------------------------------------------
 select tests.authenticate_as(:'ada');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'both') $$, :'j1'), 'P0001',
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'both') $$, :'j1', :'k1'), 'P0001',
   'Resolve in favour of the worker or the customer', '3a: a side that is neither is refused');
-select throws_ok($$ select public.admin_decide_issue(gen_random_uuid(), 'customer') $$, 'P0001',
+select throws_ok($$ select public.admin_decide_line(gen_random_uuid(), 'no-card', 'customer') $$, 'P0001',
   'Job not found', '3b: a job that does not exist is refused');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'customer') $$, :'j3'), 'P0001',
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'customer') $$, :'j3', :'k3'), 'P0001',
   'You cannot decide an issue on your own job. Ask another admin or your developer.',
   '3c: the admin''s own job is refused');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'worker') $$, :'j2'), 'P0001',
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'worker') $$, :'j2', :'k2'), 'P0001',
   'This decision is not open for this job now. Reload the list.',
   '3d: a side the line does not offer is refused (the worker on a cancelled held payment, though its start is recorded)');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'worker') $$, :'j4'), 'P0001',
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'worker') $$, :'j4', :'k4'), 'P0001',
   'This decision is not open for this job now. Reload the list.',
   '3e: … the worker under a card dispute');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'customer') $$, :'j9'), 'P0001',
-  'This decision is not open for this job now. Reload the list.',
-  '3f: a job with no decision line is refused, though resolve_job_dispute would act on its reversed transfer');
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'customer') $$, :'j9', :'k9'), 'P0001',
+  'This card changed since you read it. Read it again before you decide.',
+  '3f: a job with no decision line is refused (its card decides nothing), though resolve_job_dispute would act on its reversed transfer');
 select tests.clear_auth();
 select is((select row(p.refund_cents, coalesce(p.transfer_cents, 0), p.release_requested_at is null)::text
              from public.payments p where p.job_id = :'j2'),
   row(null::integer, 0, true)::text, '3g: the refused calls moved no money');
 
 select tests.authenticate_as(:'ada');
-select lives_ok(format($$ select public.admin_decide_issue(%L, 'customer') $$, :'j2'),
+select lives_ok(format($$ select public.admin_decide_line(%L, %L, 'customer') $$, :'j2', :'k2'),
   '3h: Ada refunds the customer of the cancelled held payment');
 select is(tests.o1a_lines(array['j_j2']), '<none>', '3i: … and its line leaves the list');
-select lives_ok(format($$ select public.admin_decide_issue(%L, 'worker') $$, :'j1'),
+select lives_ok(format($$ select public.admin_decide_line(%L, %L, 'worker') $$, :'j1', :'k1'),
   '3j: Ada decides the issue on J1 for the worker');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'worker') $$, :'j1'), 'P0001',
-  'This decision is not open for this job now. Reload the list.',
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'worker') $$, :'j1', :'k1'), 'P0001',
+  'This card changed since you read it. Read it again before you decide.',
   '3k: a second decision on the same job is refused: its line has left');
 select tests.clear_auth();
 select is((select row(p.refund_cents, p.transfer_cents, p.refund_reason)::text from public.payments p where p.job_id = :'j2'),
@@ -306,11 +320,11 @@ select throws_ok($$ delete from public.admin_decisions $$, 'P0001',
 
 -- G-04: the worker side of a deleted payee is refused in every branch and writes nothing.
 select tests.authenticate_as(:'ada');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'worker') $$, :'j8'), 'P0001',
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'worker') $$, :'j8', :'k8'), 'P0001',
   'This decision is not open for this job now. Reload the list.', '3q: a deleted payee on a finished job is refused');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'worker') $$, :'j11'), 'P0001',
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'worker') $$, :'j11', :'k11'), 'P0001',
   'This decision is not open for this job now. Reload the list.', '3r: … on a no-show claim');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'worker') $$, :'j12'), 'P0001',
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'worker') $$, :'j12', :'k12'), 'P0001',
   'This decision is not open for this job now. Reload the list.', '3s: … on a reversed cancellation fee');
 select tests.clear_auth();
 select is((select string_agg(f.k || ' ' || coalesce(p.release_reason, '-') || '/' || coalesce(p.transfer_cents, 0) || '/'
@@ -323,7 +337,7 @@ select is((select string_agg(f.k || ' ' || coalesce(p.release_reason, '-') || '/
 
 -- G-02: the worker side of a no-show claim is refused while a card dispute is open, and writes nothing.
 select tests.authenticate_as(:'ada');
-select throws_ok(format($$ select public.admin_decide_issue(%L, 'worker') $$, :'j13'), 'P0001',
+select throws_ok(format($$ select public.admin_decide_line(%L, %L, 'worker') $$, :'j13', :'k13'), 'P0001',
   'This decision is not open for this job now. Reload the list.', '3u: a no-show claim under an open card dispute: the worker is refused');
 select tests.clear_auth();
 select is((select coalesce(p.release_reason, '-') || '/' || coalesce(p.transfer_cents, 0) || '/' || coalesce(p.refund_cents, 0)

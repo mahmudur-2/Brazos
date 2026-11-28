@@ -12,8 +12,8 @@ import { titleCase } from './titleCase';
  *
  * The app holds no table from `code` or `finish` to anything (one exception, SM-01: 'issue_no_show'
  * names the report's words). A line's only buttons are its own
- * `decisions` ('customer', 'worker'); each runs rpc('admin_decide_issue') behind a confirmation, and
- * a value this build does not know is not drawn.
+ * `decisions` ('customer', 'worker', 'close'); each runs rpc('admin_decide_line') with the line's key
+ * behind a confirmation, and a value this build does not know is not drawn.
  */
 
 /** One line, as the B6 contract gives it (the server's column order). */
@@ -47,7 +47,7 @@ export type AttentionLine = {
   decision_note: string | null;
 };
 
-export type AttentionDecision = 'customer' | 'worker';
+export type AttentionDecision = 'customer' | 'worker' | 'close';
 
 type RpcError = { message?: string | null; code?: string | null; details?: string | null };
 
@@ -76,13 +76,15 @@ export async function fetchAttention(): Promise<{ data: AttentionLine[]; error: 
  * `unanswered`: Brazos never answered (no connection, the client's timeout; status 0 is a request
  * with no answer), so the decision may have been made on the server. UA/UB-01: so is an answer of
  * 500 or more (a gateway's 502, 503 or 504 can come after the decision was committed). Only a 4xx
- * answer is a refusal.
+ * answer is a refusal. S5 (P2-03): `key` is the card the owner read; the server refuses a decision
+ * when that card changed since.
  */
 export async function decideIssue(
   jobId: string,
-  side: AttentionDecision
+  side: AttentionDecision,
+  key: string
 ): Promise<{ error: string | null; unanswered?: boolean }> {
-  const { error, status } = await supabase.rpc('admin_decide_issue', { p_job_id: jobId, p_in_favour_of: side });
+  const { error, status } = await supabase.rpc('admin_decide_line', { p_job_id: jobId, p_key: key, p_in_favour_of: side });
   if (!error) return { error: null };
   if (isNetworkError(error) || status === 0 || status >= 500) return { error: userMessage(error), unanswered: true };
   return { error: serverSentence(error) };
@@ -120,6 +122,15 @@ const DECISIONS: Record<
       confirmText: 'Pay',
     },
   },
+  close: {
+    label: 'Close Report',
+    failed: 'Could not close',
+    confirm: {
+      title: 'Close the report?',
+      message: 'Nothing is left to pay or refund. This closes the report and moves no money. You cannot undo it.',
+      confirmText: 'Close',
+    },
+  },
 };
 
 /** SM-02: on a cancelled job the worker side moves only the cancellation fee (resolve_job_dispute). */
@@ -135,7 +146,7 @@ function decisionConfirm(side: AttentionDecision, line: AttentionLine) {
 }
 
 function isDecision(value: unknown): value is AttentionDecision {
-  return value === 'customer' || value === 'worker';
+  return value === 'customer' || value === 'worker' || value === 'close';
 }
 
 /** "Wed, Sep 30 at 9:30 AM" (lib/time's day and clock), or null for no time. */
@@ -258,7 +269,7 @@ export async function runDecision(
   side: AttentionDecision,
   io: {
     confirm: (options: { title: string; message: string; confirmText: string }) => Promise<boolean>;
-    decide: (jobId: string, side: AttentionDecision) => Promise<{ error: string | null; unanswered?: boolean }>;
+    decide: (jobId: string, side: AttentionDecision, key: string) => Promise<{ error: string | null; unanswered?: boolean }>;
     alert: (title: string, message: string) => Promise<void>;
     reload: () => Promise<void>;
     guard: DecisionGuard;
@@ -273,7 +284,7 @@ export async function runDecision(
     if (!ok) return;
     let outcome: { error: string | null; unanswered?: boolean };
     try {
-      outcome = await io.decide(jobId, side);
+      outcome = await io.decide(jobId, side, line.key);
     } catch {
       outcome = { error: null, unanswered: true };
     }

@@ -92,26 +92,32 @@ export type Database = {
       admin_decisions: {
         Row: {
           admin_id: string
+          closed_only: boolean
           decided_at: string
           id: string
           job_id: string
           payment_id: string | null
+          report_id: string | null
           side: string
         }
         Insert: {
           admin_id: string
+          closed_only?: boolean
           decided_at?: string
           id?: string
           job_id: string
           payment_id?: string | null
+          report_id?: string | null
           side: string
         }
         Update: {
           admin_id?: string
+          closed_only?: boolean
           decided_at?: string
           id?: string
           job_id?: string
           payment_id?: string | null
+          report_id?: string | null
           side?: string
         }
         Relationships: [
@@ -176,6 +182,13 @@ export type Database = {
             columns: ["payment_id"]
             isOneToOne: false
             referencedRelation: "transfers_ready"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_decisions_report_id_fkey"
+            columns: ["report_id"]
+            isOneToOne: false
+            referencedRelation: "job_disputes"
             referencedColumns: ["id"]
           },
         ]
@@ -3604,6 +3617,10 @@ export type Database = {
       }
       admin_decide_issue: {
         Args: { p_in_favour_of: string; p_job_id: string }
+        Returns: undefined
+      }
+      admin_decide_line: {
+        Args: { p_in_favour_of: string; p_job_id: string; p_key: string }
         Returns: undefined
       }
       admin_issue_options: {
