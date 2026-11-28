@@ -323,8 +323,11 @@ for (const [kind, rpc, body] of [['job', 'begin_job_payment', { jobId: 'job-1' }
   });
 
   test(`S1 b (${kind}) · the earlier unfunded row's intent already succeeded: the fact is recorded and that row is the answer`, async () => {
+    // S1b: the row is read again after the fact, which held it.
+    let n = 0;
+    const rows = () => Response.json([{ provider_ref: 'pi_earlier', status: n++ === 0 ? 'unfunded' : 'held' }]);
     const r = await run({
-      body, answer: refuses(rpc), rows: UNFUNDED_EARLIER,
+      body, answer: refuses(rpc), rows,
       cancel: () => Response.json({ error: { type: 'invalid_request_error', code: 'payment_intent_unexpected_state' } }, { status: 400 }),
       earlier: async () => Response.json({ ...(await intentAnswer('succeeded', 5375)().json()), latest_charge: 'ch_earlier' }),
     });
@@ -351,6 +354,7 @@ for (const [kind, rpc, body] of [['job', 'begin_job_payment', { jobId: 'job-1' }
     assert.deepEqual(facts(r.calls).map((f) => f.type), ['payment_intent.succeeded']);
   });
 
+  // S1b (Gemini 4.2): the refusal's own sentence, not "the provider is unavailable"; processing is test j.
   test(`S1 c (${kind}) · an answer that proves nothing: 502, nothing recorded, nothing begun again, no intent`, async () => {
     const cases = [
       ['cancel 503, read 503', { cancel: fails(503), earlier: fails(503) }],
@@ -361,7 +365,7 @@ for (const [kind, rpc, body] of [['job', 'begin_job_payment', { jobId: 'job-1' }
       ['read 400', { earlier: fails(400) }],
       ['a cut 200', { earlier: () => new Response('{"object":"payment_int', { status: 200 }) }],
       ['another intent', { earlier: intentAnswer('canceled', 0, 'pi_other') }],
-      ['processing', { earlier: intentAnswer('processing', 0) }],
+      ['another intent processing', { earlier: intentAnswer('processing', 0, 'pi_other') }],
       ['open', { earlier: intentAnswer('requires_payment_method', 0) }],
       ['canceled with money received', { earlier: intentAnswer('canceled', 100) }],
       ['the row read is refused (403)', { rows: fails(403) }],
@@ -380,25 +384,118 @@ for (const [kind, rpc, body] of [['job', 'begin_job_payment', { jobId: 'job-1' }
       };
       const r = await run({ body, answer, rows: given.rows ?? UNFUNDED_EARLIER, cancel: given.cancel, earlier: given.earlier });
       assert.equal(r.status, 502, `${why}: 502`);
-      assert.deepEqual(r.json, { error: 'The payment provider is unavailable right now.', ambiguous: false }, `${why}: the existing sentence; nothing was charged`);
+      assert.deepEqual(r.json, { error: EARLIER_OPEN.message, ambiguous: false }, `${why}: the refusal's own sentence; nothing was charged`);
       assert.equal(begins(r.calls, rpc).length, 1, `${why}: never begun again`);
       assert.equal(creates(r.calls).length, 0, `${why}: no new intent`);
       if (!given.apply && !given.store && !given.stamp) assert.equal(facts(r.calls).length, 0, `${why}: nothing recorded`);
     }
   });
 
-  test(`S1 c2 (${kind}) · the cancel or the read throws: 500, never begun again; a refusal on the second round: 502, no third begin`, async () => {
+  // S1b (Gemini 4.3): three begins at most, so two earlier rows end in one tap (test k).
+  test(`S1 c2 (${kind}) · the cancel or the read throws: 500, never begun again; a refusal on the third round: 502, no fourth begin`, async () => {
     const thrown = await run({ body, answer: refuses(rpc), rows: UNFUNDED_EARLIER, cancel: throws });
     assert.equal(thrown.status, 500);
     assert.deepEqual(thrown.json, { error: 'Could not start this payment.', ambiguous: false });
     assert.equal(begins(thrown.calls, rpc).length, 1);
-    const twice = await run({ body, answer: refuses(rpc, { always: true }), rows: UNFUNDED_EARLIER, cancel: intentAnswer('canceled', 0) });
-    assert.equal(twice.status, 502);
-    assert.deepEqual(twice.json, { error: 'The payment provider is unavailable right now.', ambiguous: false });
-    assert.equal(begins(twice.calls, rpc).length, 2, 'one more round at most');
-    assert.equal(creates(twice.calls).length, 0);
+    const again = await run({ body, answer: refuses(rpc, { always: true }), rows: UNFUNDED_EARLIER, cancel: intentAnswer('canceled', 0) });
+    assert.equal(again.status, 502);
+    assert.deepEqual(again.json, { error: EARLIER_OPEN.message, ambiguous: false });
+    assert.equal(begins(again.calls, rpc).length, 3, 'two more rounds at most');
+    assert.equal(creates(again.calls).length, 0);
+  });
+
+  // ------------------------------------------------------------ S1b: the Gemini review of S1 (2026-11-28)
+  test(`S1b h (${kind}, Gemini 3) · voided while the provider answered: a success is read on the row as it is now, never "confirmed"`, async () => {
+    let n = 0;
+    const rows = () => Response.json([{ provider_ref: 'pi_earlier', status: n++ === 0 ? 'unfunded' : 'voided' }]);
+    const r = await run({
+      body, answer: refuses(rpc), rows,
+      cancel: () => Response.json({ error: { code: 'payment_intent_unexpected_state' } }, { status: 400 }),
+      earlier: intentAnswer('succeeded', 5375),
+    });
+    assert.deepEqual(r.json, SHEET_NEW, 'the voided row\'s refund is the fact\'s; the database is asked again');
+    assert.equal(begins(r.calls, rpc).length, 2);
+    assert.deepEqual(facts(r.calls).map((f) => f.type), ['payment_intent.succeeded']);
+  });
+
+  test(`S1b i (${kind}, Gemini 3) · already held when first read: the success is that row's, never a second begin`, async () => {
+    const r = await run({
+      body, answer: refuses(rpc), rows: [{ provider_ref: 'pi_earlier', status: 'held' }],
+      cancel: () => Response.json({ error: { code: 'payment_intent_unexpected_state' } }, { status: 400 }),
+      earlier: intentAnswer('succeeded', 5375),
+    });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json, { paymentId: 'pay-0', confirmed: true });
+    assert.equal(begins(r.calls, rpc).length, 1, 'no second begin');
+  });
+
+  test(`S1b j (${kind}, Gemini 4.1) · an earlier intent the provider is still settling: that row is the answer, nothing recorded`, async () => {
+    for (const status of ['processing', 'requires_capture']) {
+      const r = await run({
+        body, answer: refuses(rpc), rows: UNFUNDED_EARLIER,
+        cancel: () => Response.json({ error: { code: 'payment_intent_unexpected_state' } }, { status: 400 }),
+        earlier: intentAnswer(status, 0),
+      });
+      assert.equal(r.status, 200, `${status}: 200`);
+      assert.deepEqual(r.json, { paymentId: 'pay-0', confirmed: true }, `${status}: the existing answer; the app watches the ledger`);
+      assert.equal(begins(r.calls, rpc).length, 1, `${status}: no second begin`);
+      assert.equal(facts(r.calls).length + stamps(r.calls).length, 0, `${status}: nothing recorded, nothing stamped`);
+      assert.equal(creates(r.calls).length, 0, `${status}: no new intent`);
+    }
+    let n = 0;
+    const voided = await run({
+      body, answer: refuses(rpc), rows: () => Response.json([{ provider_ref: 'pi_earlier', status: n++ === 0 ? 'unfunded' : 'voided' }]),
+      earlier: intentAnswer('processing', 0),
+    });
+    assert.deepEqual(voided.json, { error: EARLIER_OPEN.message, ambiguous: false }, 'a row voided meanwhile is no answer');
   });
 }
+
+test('S1b k (Gemini 4.3) · two earlier rows refused in turn: both are ended, then the new row', async () => {
+  let n = 0;
+  const answer = (c) => {
+    if (c.url.endsWith('/rest/v1/rpc/begin_job_payment')) {
+      n += 1;
+      return n <= 2 ? Response.json({ ...EARLIER_OPEN, details: `pay-0${n}` }, { status: 400 }) : Response.json(PAYMENT);
+    }
+    if (c.url.startsWith(`${ENV.SUPABASE_URL}/rest/v1/payments?`) && c.url.includes('payer_id')) {
+      return Response.json([{ provider_ref: `pi_${new URL(c.url).searchParams.get('id').slice(3)}`, status: 'voided' }]);
+    }
+    if (c.url.endsWith('/cancel')) return intentAnswer('canceled', 0, c.url.split('/').at(-2))();
+    if (c.url.endsWith('/rpc/apply_payment_event')) {
+      return Response.json({ ok: true, payment_id: JSON.parse(c.body).p_event_id.split(':')[2].slice(3) });
+    }
+    return undefined;
+  };
+  const r = await run({ answer });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, SHEET_NEW);
+  assert.equal(begins(r.calls, 'begin_job_payment').length, 3);
+  assert.deepEqual(stamps(r.calls), [{ p_payment_id: 'pay-01', p_final: true }, { p_payment_id: 'pay-02', p_final: true }]);
+});
+
+test('S1b l (Gemini 5) · saved card: an intent the provider cancelled after step 1 is never confirmed; 502, nothing charged', async () => {
+  const payment = { ...PAYMENT, provider_ref: 'pi_stored' };
+  let n = 0;
+  const stored = () => intentAnswer(n++ === 0 ? 'requires_payment_method' : 'canceled', 0, 'pi_stored')();
+  const r = await run({ payment, body: { jobId: 'job-1', useSavedCard: true, paymentMethodId: 'pm_saved' }, stored });
+  assert.equal(r.status, 502);
+  assert.deepEqual(r.json, { error: 'The payment provider is unavailable right now.', ambiguous: false });
+  assert.equal(r.calls.filter((c) => c.url.endsWith('/confirm')).length, 0, 'no confirm call');
+  assert.equal(r.calls.filter((c) => c.url.endsWith('/rpc/enqueue_payment_declined')).length, 0, 'no declined push');
+});
+
+test('S1b m (Gemini 8) · a resumed intent read as cancelled is ended from that read: no cancel call, no second read', async () => {
+  const payment = { ...PAYMENT, provider_ref: 'pi_stored' };
+  const fresh = { id: 'pay-2', charge_amount_cents: 5375, provider_ref: null };
+  let n = 0;
+  const answer = (c) => (c.url.endsWith('/rest/v1/rpc/begin_job_payment') ? Response.json(n++ === 0 ? payment : fresh) : undefined);
+  const r = await run({ payment, answer, appliedTo: 'pay-1', rows: [{ provider_ref: 'pi_stored', status: 'unfunded' }], stored: intentAnswer('canceled', 0, 'pi_stored') });
+  assert.equal(r.status, 200);
+  assert.equal(r.calls.filter((c) => c.url === `${STRIPE}/v1/payment_intents/pi_stored/cancel`).length, 0, 'no cancel call');
+  assert.equal(reads(r.calls, 'pi_stored').length, 1, 'the one read');
+  assert.deepEqual(stamps(r.calls), [{ p_payment_id: 'pay-1', p_final: true }]);
+});
 
 test('S1 d (tip) · the earlier tip row is read by its id and the verified caller only, never by the body', async () => {
   const r = await run({ body: { ...TIP_BODY, payerId: 'someone-else' }, answer: refuses('begin_tip_payment'), rows: UNFUNDED_EARLIER, cancel: intentAnswer('canceled', 0) });

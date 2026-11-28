@@ -109,7 +109,8 @@ select tests.ic_hire('IC sweeper') as j3 \gset
 select tests.ic_checkout(:'j3') as p3 \gset
 update public.payments set funding_due_at = now() - interval '1 minute' where id = :'p3';
 select count(*) from public.expire_unfunded_payments();
-select ok(tests.ic_queued(:'p3'), '1d: a row the sweeper leaves (it has an intent) is queued');
+select ok(tests.ic_queued(:'p3') and (select status = 'unfunded' from public.payments where id = :'p3'),
+  '1d: a row the sweeper leaves (it has an intent) is queued, still unfunded');
 select tests.ic_event('evt_ic_pc3_' || :'p3', 'payment_intent.canceled', jsonb_build_object(
   'id', (select provider_ref from public.payments where id = :'p3'), 'metadata', jsonb_build_object('payment_id', :'p3')));
 

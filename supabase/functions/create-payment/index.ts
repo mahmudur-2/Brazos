@@ -98,6 +98,10 @@
 // webhook's two doors; the database is then asked once more. A resumed row whose intent the provider
 // cancelled is ended the same way. Anything else refuses: an unreadable answer never counts as
 // "nothing settled".
+// S1b (the Gemini review of S1): endEarlier answers on the row as it is after the fact; an earlier intent
+// the provider is still settling is that row's payment; an unproven answer keeps the refusal's sentence;
+// two rounds at most; a resumed cancelled intent is ended from its one read; the saved-card path never
+// confirms an intent cancelled since step 1.
 // ============================================================================
 
 import { notConfigured, PUBLISHABLE_KEY, SECRET_KEY, serviceHeaders, verifiedUser } from '../_shared/serviceAuth.ts';
@@ -182,7 +186,7 @@ function isSettled(status: unknown): boolean {
 }
 
 /** S1: a fact the drain's intentReading proved, as the webhook stores it. */
-type Fact = { id: string; type: string; payload: Record<string, unknown> };
+type Fact = { id: string; type: string; payload: object };
 
 /**
  * S1: the webhook's own two doors (process-settlements' storeAndApply): the payment_events insert (a 409
@@ -200,33 +204,57 @@ async function recordFact(event: Fact, paymentId: string): Promise<boolean> {
   return answer?.ok === true && answer.payment_id === paymentId;
 }
 
-/**
- * S1: an earlier row of the caller whose intent may still take money, asked at the provider the way
- * process-settlements' intent pass asks (cancel, then read when the cancel proves nothing). Only what
- * intentReading proves is recorded. 'ended': the intent can take no more money (cancelled and stamped, or a
- * late success on a voided row, whose refund the fact queued); a new row may begin. 'confirmed': the provider
- * took this unfunded row's money, now held. 'unknown': anything else; nothing may replace the row yet.
- */
-async function endEarlier(paymentId: string, payerId: string): Promise<'ended' | 'confirmed' | 'unknown'> {
+/** S1: the caller's own payment row, read with the service headers; undefined when unreadable. */
+async function callerRow(paymentId: string, payerId: string): Promise<{ provider_ref?: unknown; status?: unknown } | undefined> {
   const read = await fetch(
     `${SUPABASE_URL}/rest/v1/payments?id=eq.${encodeURIComponent(paymentId)}&payer_id=eq.${encodeURIComponent(payerId)}` +
       '&select=provider_ref,status',
     { headers: serviceHeaders() }
   );
   const rows = (read.ok ? await read.json().catch(() => null) : null) as unknown;
-  const row = Array.isArray(rows) ? (rows[0] as { provider_ref?: unknown; status?: unknown } | undefined) : undefined;
+  return Array.isArray(rows) ? (rows[0] as { provider_ref?: unknown; status?: unknown } | undefined) : undefined;
+}
+
+/**
+ * S1: an earlier row of the caller whose intent may still take money, asked at the provider the way
+ * process-settlements' intent pass asks (cancel, then read when the cancel proves nothing). Only what
+ * intentReading proves is recorded. 'ended': the intent can take no more money (cancelled and stamped, or a
+ * late success on a voided row, whose refund the fact queued); a new row may begin. 'confirmed': the provider
+ * took this unfunded row's money, now held. 'unknown': anything else; nothing may replace the row yet.
+ * S1b: `known` is an answer already read (a resumed intent the provider cancelled): no cancel, no second read.
+ */
+async function endEarlier(
+  paymentId: string,
+  payerId: string,
+  known?: Awaited<ReturnType<typeof stripeGet>>
+): Promise<'ended' | 'confirmed' | 'unknown'> {
+  const row = await callerRow(paymentId, payerId);
   if (typeof row?.provider_ref !== 'string') return 'unknown';
   const ref = row.provider_ref;
   const path = `/v1/payment_intents/${encodeURIComponent(ref)}`;
-  let reading = intentReading(ref, await stripe(`${path}/cancel`, { cancellation_reason: 'abandoned' }), 'cancel');
-  if (reading.event === null) reading = intentReading(ref, await stripeGet(path), 'read');
-  if (reading.event === null || !(await recordFact(reading.event, paymentId))) {
+  let answer = known ?? await stripe(`${path}/cancel`, { cancellation_reason: 'abandoned' });
+  let reading = intentReading(ref, answer, known ? 'read' : 'cancel');
+  if (reading.event === null && !known) {
+    answer = await stripeGet(path);
+    reading = intentReading(ref, answer, 'read');
+  }
+  // S1b (Gemini 4.1): an intent the provider is still settling proves nothing yet, but it is this row's
+  // payment, as on a resume (isSettled): the app watches the ledger.
+  const settling = reading.event === null && answer.ok && answer.body.id === ref &&
+    (answer.body.status === 'processing' || answer.body.status === 'requires_capture');
+  if (!settling && (reading.event === null || !(await recordFact(reading.event, paymentId)))) {
     console.error(`create-payment: earlier payment ${paymentId}: ${reading.answer}`);
     return 'unknown';
   }
-  if (reading.state === 'succeeded') return row.status === 'unfunded' ? 'confirmed' : 'ended';
-  const stamped = await serviceRpc('record_intent_cancel', { p_payment_id: paymentId, p_final: true });
-  return stamped.ok ? 'ended' : 'unknown';
+  if (reading.state === 'canceled') {
+    const stamped = await serviceRpc('record_intent_cancel', { p_payment_id: paymentId, p_final: true });
+    return stamped.ok ? 'ended' : 'unknown';
+  }
+  // S1b (Gemini 3): the row as it is now, after the fact, never as it was read before the provider answered.
+  const now = (await callerRow(paymentId, payerId))?.status;
+  if (settling) return now === 'unfunded' ? 'confirmed' : 'unknown';
+  if (now === 'voided' || now === 'failed') return 'ended';
+  return typeof now === 'string' && now !== 'unfunded' ? 'confirmed' : 'unknown';
 }
 
 // SM-04: the one exit. An answer of 500 or more that leaves before the confirm call (the only call that
@@ -302,7 +330,8 @@ async function createPayment(req: Request, charging: { now: boolean }): Promise<
     // returns the unfunded row, creating it if this is the first attempt.
     // With a tip amount, begin_tip_payment() decides instead — same token,
     // same key — and returns the unfunded TIP row (R6c, D4).
-    // S1: one more round at most, after endEarlier ended the row the database would not replace.
+    // S1: one more round after endEarlier ended the row the database would not replace; S1b (Gemini 4.3):
+    // two at most, so two earlier rows end in one tap.
     let payment: PaymentRow = {};
     let resumed: Awaited<ReturnType<typeof stripeGet>> | null = null;
     for (let round = 1; ; round++) {
@@ -324,10 +353,11 @@ async function createPayment(req: Request, charging: { now: boolean }): Promise<
         const detail = (await begun.json().catch(() => ({}))) as { message?: string; hint?: string; details?: string };
         // S1: an earlier row whose intent may still take money; the provider answers first.
         if (detail.hint === 'earlier_payment_open') {
-          const earlier = round === 1 && detail.details ? await endEarlier(detail.details, caller.id) : 'unknown';
+          const earlier = round < 3 && detail.details ? await endEarlier(detail.details, caller.id) : 'unknown';
           if (earlier === 'ended') continue;
           if (earlier === 'confirmed') return json({ paymentId: detail.details, confirmed: true });
-          return json({ error: 'The payment provider is unavailable right now.' }, 502);
+          // S1b (Gemini 4.2): the refusal's own sentence; the earlier payment is still open.
+          return json({ error: detail.message ?? 'The payment provider is unavailable right now.' }, 502);
         }
         const message = detail.message ?? 'Could not start this payment.';
         const status = begun.status >= 400 && begun.status < 500 ? begun.status : 500;
@@ -342,7 +372,7 @@ async function createPayment(req: Request, charging: { now: boolean }): Promise<
         ? await stripeGet(`/v1/payment_intents/${encodeURIComponent(payment.provider_ref)}`)
         : null;
       if (resumed?.ok && resumed.body.status === 'canceled') {
-        if (round === 1 && payment.id && (await endEarlier(payment.id, caller.id)) === 'ended') continue;
+        if (round < 3 && payment.id && (await endEarlier(payment.id, caller.id, resumed)) === 'ended') continue;
         return json({ error: 'The payment provider is unavailable right now.' }, 502);
       }
       break;
@@ -492,6 +522,11 @@ async function createPayment(req: Request, charging: { now: boolean }): Promise<
       // went out when the challenge first arrived; this tap gets the same answer without it.
       if (nowStatus === 'requires_action') {
         return json({ error: 'Your card was declined. Protect the payment in Checkout.', declined: true }, 402);
+      }
+      // S1b (Gemini 5): an intent the provider cancelled since step 1 (its time to pay ended) is never
+      // confirmed: nothing was charged, and the next tap begins again.
+      if (nowStatus === 'canceled') {
+        return json({ error: 'The payment provider is unavailable right now.' }, 502);
       }
       const priorCharge = intentNow.ok && typeof intentNow.body.latest_charge === 'string' ? intentNow.body.latest_charge : '';
       charging.now = true;

@@ -6,29 +6,32 @@
 -- queue, which voids it only on a proven cancel.
 --
 --   B1  an expired unfunded job row with an intent: refused, the row stays unfunded, no row added
---   B2  the agreed amount changed after the intent exists: the same
+--   B2  the agreed amount changed after the intent exists: the same; B2c (S1b): before any intent
+--       exists, the row is voided and a new row made at the new amount, never rewritten in place
 --   B3  a tip row with an intent, another amount, or its time ended: the same
 --   B4  a voided row whose intent's cancel is not proven (intents_to_cancel), job and tip: the same
 --   B5  after the proven cancel (payment_intent.canceled, then record_intent_cancel): a new row;
 --       a proven success holds the row instead
+--   B6  S1b: a live row inside its window is not resumed either while such a voided row is queued
 --   C   controls: no intent (void and a new row, as before); same amount inside the window (resumed)
 --   R1  the sweeper skips a row with an intent; intents_to_cancel offers it; an unproven answer moves
---       it to the back; a proven cancel voids it
+--       it to the back, and 1 day unproven lists it (cancel_unconfirmed); a proven cancel voids it
 --   R0  the pins of what the file wrote besides the two begin functions (those are pinned in 475): the
 --       migration scan stops a DO block, so the order rule lives here; a later file that restates one
 --       re-derives from 20261128020000 and changes its pin on purpose
 --
 -- THE CAST: a customer, a worker, the runner (RLS bypassed; the stand-in for create-payment's and the
 -- drain's service calls). FIXTURE SURGERY, DECLARED: funding_due_at moved into the past (the 24-hour
--- window cannot be waited out), jobs.final_amount_cents changed (B2), and in B4 two rows voided by hand
--- (a row voided before this file, or by close-unpaid-hires, which voids without a read). Everything
--- rolls back.
+-- window cannot be waited out), jobs.final_amount_cents changed (B2, B2c), in B4 two rows voided by hand
+-- (a row voided before this file, or by close-unpaid-hires, which voids without a read), in B6 the final
+-- stamp taken back from two cancelled rows (a row voided unread before this file), and in R1e2 the first
+-- unproven answer moved a day back (payment_intent_checks). Everything rolls back.
 \set tests_included 1
 \ir _helpers.sql
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(29);
+select plan(34);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated;
@@ -155,6 +158,17 @@ select is(tests.st_begin(:'j2'), tests.st_refused(:'p2'),
 select is((select status::text || '/' || amount_cents from public.payments where id = :'p2') || '/' || tests.st_rows(:'j2', 'job_payment'),
   'unfunded/5000/1', 'B2b: the row keeps its amount and status; no row is added');
 
+-- B2c. S1b (Gemini 1): before any intent exists, as a tip's (B1): never rewritten under the same intent key.
+select tests.st_hire('ST amount changed, no intent') as j9 \gset
+select substr(tests.st_begin(:'j9'), 5) as p9 \gset
+update public.jobs set final_amount_cents = 6000 where id = :'j9';   -- SURGERY
+select tests.st_begin(:'j9') as r9 \gset
+select is((select status::text || '/' || coalesce(last_error, 'no reason') from public.payments where id = :'p9'::uuid)
+            || '/' || (:'r9' <> 'row ' || :'p9')::text
+            || '/' || coalesce((select amount_cents from public.payments where id = substr(:'r9', 5)::uuid), 0),
+  'voided/agreed amount changed before funding/true/6000',
+  'B2c: another agreed amount before any intent: the row is voided and a new row is made at the new amount');
+
 -- ---------------------------------------------------------------------------
 -- B3. A tip with an intent: another amount, or its time ended.
 -- ---------------------------------------------------------------------------
@@ -188,6 +202,9 @@ update public.payments set status = 'voided', last_error = 'job closed: not paid
 select ok(tests.st_queued(:'p4'), 'B4 (fixture): the voided row waits in intents_to_cancel');
 select is(tests.st_begin(:'j4'), tests.st_refused(:'p4'),
   'B4a: no new job row while a voided row''s intent may still take money');
+update public.payments set status = 'voided', last_error = 'tip amount changed before funding' where id = :'t1';   -- SURGERY
+select is(tests.st_begin(:'j3', 1500), tests.st_refused(:'t1'),
+  'B4b: no new tip row while a voided tip row''s intent may still take money');
 
 -- ---------------------------------------------------------------------------
 -- B5. The proven cancel lets a new row in; a proven success holds the row.
@@ -217,6 +234,15 @@ select tests.st_event('process-settlements:reread:' || (select provider_ref from
     'object', 'payment_intent', 'status', 'succeeded', 'amount_received', (select charge_amount_cents from public.payments where id = :'p2')));
 select is((select status::text || '/' || coalesce(refund_cents, 0) from public.payments where id = :'p2'), 'held/0',
   'B5i: a proven success holds the row the database would not replace: one charge, nothing to refund');
+
+-- ---------------------------------------------------------------------------
+-- B6. S1b (Gemini 2): a live row is not resumed while an earlier row's cancel is unproven.
+-- ---------------------------------------------------------------------------
+update public.payments set intent_cancel_at = null where id in (:'p1', :'t1');   -- SURGERY
+select is(tests.st_begin(:'j1'), tests.st_refused(:'p1'),
+  'B6a: the same amount inside the window: the live job row is not resumed while the voided row is queued');
+select is(tests.st_begin(:'j3', 1500), tests.st_refused(:'t1'),
+  'B6b: the same for a tip: refused with the voided tip row''s id');
 
 -- ---------------------------------------------------------------------------
 -- C. Controls: what has no intent, or is resumed, is as before.
@@ -249,6 +275,9 @@ select is(public.record_intent_check(:'p7', 'cancel 503') || '/' || public.recor
   'R1d: an unproven answer moves it to the back (record_intent_check); the final stamp needs a void');
 select ok(tests.st_queued(:'p7') and (select intent_cancel_tried_at is not null and intent_cancel_at is null from public.payments where id = :'p7'),
   'R1e: still queued, its try stamped, never stamped final');
+update public.payment_intent_checks set first_tried_at = now() - interval '25 hours' where payment_id = :'p7';   -- SURGERY
+select ok(exists (select 1 from public.payment_attention_more() a where a.payment_id = :'p7' and a.code = 'cancel_unconfirmed'),
+  'R1e2: S1b (Gemini 9): unproven 1 day, the unfunded row is listed (cancel_unconfirmed)');
 select is(tests.st_cancelled(:'p7'), true, 'R1f: the drain''s proven cancel voids it (payment_intent.canceled), then the final stamp');
 select is((select status::text from public.payments where id = :'p7') || '/' || tests.st_queued(:'p7')::text, 'voided/false',
   'R1g: voided by Stripe''s answer, and out of the queue');
