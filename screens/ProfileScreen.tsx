@@ -64,6 +64,8 @@ import type {
   ProfileStackParamList,
 } from '../lib/navigation';
 import { SPINNER_STATE, ScreenStateView } from '../ui/templates/ScreenStates';
+import { runningAppVersion } from '../hooks/useUpdateStop';
+import { runningUpdateId, versionLine } from '../lib/versionLine';
 import { formatMonthYear } from '../lib/time';
 import {
   EYEBROW_TYPE,
@@ -81,6 +83,10 @@ import {
   textLine,
   touchSlop,
 } from '../lib/theme';
+
+// Look order 2.5: the hub's foot names the code this launch runs (lib/versionLine.ts).
+const appVersion = runningAppVersion();
+const VERSION_LINE = appVersion ? versionLine(appVersion, runningUpdateId()) : null;
 
 const LANGUAGE_OPTIONS = [
   { label: 'English', value: 'en' },
@@ -1230,6 +1236,7 @@ export function ProfileScreen() {
                   )}
                 </PressScale>
               </Card>
+              {VERSION_LINE ? <Text style={styles.versionLine}>{VERSION_LINE}</Text> : null}
             </>
           ) : null}
           </EntranceView>
@@ -1610,6 +1617,11 @@ const stylesFor = themedStyles((colors: ColorPalette) =>
     fontWeight: '700',
   },
   // Sign out: one centred red row in its own lit card at the foot.
+  versionLine: {
+    ...textScale.footnote,
+    color: colors.textSubtle,
+    textAlign: 'center',
+  },
   signOutCard: {
     marginTop: spacing.md,
     marginBottom: spacing.xl,
