@@ -4825,6 +4825,13 @@ export type Database = {
         Args: { p_older_than?: string }
         Returns: number
       }
+      push_targets_current: {
+        Args: { p_pairs: Json }
+        Returns: {
+          recipient_id: string
+          token: string
+        }[]
+      }
       queue_free_cancel_refund: {
         Args: { p_payment_id: string }
         Returns: undefined

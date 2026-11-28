@@ -35,6 +35,11 @@
 --     profiles_hide_suspended rule as a function; client_job_stats, worker_job_stats and
 --     profile_review_summaries (restated) answer for a person the caller may not see as for an
 --     unknown id.
+-- R4b. A push claimed for a recipient went out even if, in the seconds before it left, the phone was
+--     registered to the next person or the account was deleted (its message preview on his phone).
+--     NEW push_targets_current(jsonb), service role only: send-push asks it right before each Expo
+--     request which (recipient, token) pairs are still bound and on, and sends only those. A push
+--     the provider has already accepted cannot be called back; this narrows the gap, it cannot close it.
 
 begin;
 
@@ -404,5 +409,22 @@ grant execute on function public.profile_review_summaries(uuid[],text) to authen
 
 comment on function public.profile_review_summaries(uuid[],text) is
   'n6: the batch form of profile_review_summary for list surfaces (compare bids, worker search, saved workers, search scoring) — one row per distinct id in p_users, ordered by user_id. Same visibility (any signed-in user; refused to anon), same reveal rule (review_is_revealed: counterpart written or 7 days old), same shrinkage — shown_average = (5m + sum)/(5 + n) with m the platform-wide revealed average for the role, 4.5 when the platform has none — and the same is_new under three revealed reviews. completed_jobs (worker_job_stats'' predicate for the worker role, client_job_stats'' completed predicate for the customer role) and on_time_pct (profiles.on_time_pct; null when unknown, never zero) ride along so the client makes one call per list. S8 R3 (private_data): for a person the caller may not see (profile_readable) those two read as for an unknown id: 0 and null.';
+
+-- 5. R4b: which claimed phones are still the recipient's, asked right before a push leaves.
+create function public.push_targets_current(p_pairs jsonb)
+returns table (recipient_id uuid, token text)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $fn$
+  select t.user_id, t.token
+  from jsonb_to_recordset(coalesce(p_pairs, '[]'::jsonb)) as p(recipient_id uuid, token text)
+  join public.push_tokens t on t.token = p.token and t.user_id = p.recipient_id and t.active;
+$fn$;
+revoke all on function public.push_targets_current(jsonb) from public, anon, authenticated;
+grant execute on function public.push_targets_current(jsonb) to service_role;
+comment on function public.push_targets_current(jsonb) is
+  'S8 R4b (private_data), service_role only (send-push): of the given (recipient_id, token) pairs, the ones whose push_tokens row still binds that token to that recipient and is on. Asked right before each Expo request, so a phone that changed hands or an account deleted since the claim gets nothing.';
 
 commit;

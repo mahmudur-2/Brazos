@@ -9,7 +9,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(29);
+select plan(31);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated, service_role;
@@ -194,6 +194,32 @@ select tests.authenticate_as(:'wade');
 select is((select completed from public.client_job_stats(:'carl')), 1::bigint,
   '4h: the worker she hired still reads the customer''s statistics (guard)');
 select tests.clear_auth();
+
+-- ---------------------------------------------------------------------------
+-- 5. R4b: right before a push leaves, send-push asks again which of its phones are still the
+--    recipient's and on (the phone may have changed hands, or the account been deleted, since the
+--    claim). The runner writes the tokens.
+-- ---------------------------------------------------------------------------
+insert into public.push_tokens (user_id, token, active) values
+  (:'olive', 'ExponentPushToken[pd-olive]', true),
+  (:'bea',   'ExponentPushToken[pd-moved]', true),
+  (:'olive', 'ExponentPushToken[pd-off]',   false);
+select is(
+  (select string_agg(c.recipient_id::text || ' ' || c.token, ', ' order by c.token)
+     from public.push_targets_current(jsonb_build_array(
+       jsonb_build_object('recipient_id', :'olive', 'token', 'ExponentPushToken[pd-olive]'),
+       jsonb_build_object('recipient_id', :'olive', 'token', 'ExponentPushToken[pd-moved]'),
+       jsonb_build_object('recipient_id', :'olive', 'token', 'ExponentPushToken[pd-off]'),
+       jsonb_build_object('recipient_id', :'dee',   'token', 'ExponentPushToken[pd-gone]'))) c),
+  :'olive' || ' ExponentPushToken[pd-olive]',
+  '5a: only the phone still the recipient''s and on is sent to: not one that moved to another account, one turned off, or a deleted account''s'
+);
+select is(
+  (select string_agg(r, ',' order by r) from unnest(array['public', 'anon', 'authenticated', 'service_role']) r
+    where has_function_privilege(r, 'public.push_targets_current(jsonb)', 'EXECUTE')),
+  'service_role',
+  '5b: only the service role (send-push) may ask'
+);
 
 select * from finish();
 rollback;

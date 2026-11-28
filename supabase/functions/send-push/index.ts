@@ -20,7 +20,7 @@
 // SECURITY
 // ---------------------------------------------------------------------------
 // Every RPC this calls (claim_notification_batch, resolve_notification,
-// deactivate_push_token) is granted to service_role ONLY — `authenticated` is
+// deactivate_push_token, push_targets_current) is granted to service_role ONLY — `authenticated` is
 // explicitly revoked in phase20. So even if this endpoint were reachable by a
 // signed-in user, their token could not read the outbox. The guard below is
 // the first line of defence, the GRANTs are the real one.
@@ -91,6 +91,26 @@ function buildMessage({ row, token }: Pair) {
   };
 }
 
+const pairKey = (recipient: string, token: string) => `${recipient} ${token}`;
+
+/**
+ * S8 R4b: which of these pairs are still bound and on, asked right before they
+ * are sent (the phone may have changed hands, or the account been deleted,
+ * since the claim). Null when the database did not answer.
+ */
+async function stillBound(pairs: Pair[]): Promise<Set<string> | null> {
+  try {
+    const res = await rpc('push_targets_current', {
+      p_pairs: pairs.map((p) => ({ recipient_id: p.row.recipient_id, token: p.token })),
+    });
+    if (!res.ok) return null;
+    const rows = (await res.json()) as { recipient_id: string; token: string }[];
+    return new Set(rows.map((r) => pairKey(r.recipient_id, r.token)));
+  } catch {
+    return null;
+  }
+}
+
 function chunk<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -134,7 +154,18 @@ async function runPass(): Promise<{ claimed: number; sent: number; failed: numbe
   const errByRow = new Map<string, string>();
   const deadTokens = new Set<string>();
 
-  for (const batch of chunk(pairs, EXPO_MAX_BATCH)) {
+  for (const claimed of chunk(pairs, EXPO_MAX_BATCH)) {
+    const live = await stillBound(claimed);
+    if (live === null) {
+      for (const p of claimed) errByRow.set(p.row.outbox_id, 'push_targets_current failed');
+      continue;
+    }
+    // A pair no longer confirmed is not sent; its row stays pending and the next claim reads its phones again.
+    for (const p of claimed) {
+      if (!live.has(pairKey(p.row.recipient_id, p.token))) errByRow.set(p.row.outbox_id, 'the phone is no longer this recipient’s');
+    }
+    const batch = claimed.filter((p) => live.has(pairKey(p.row.recipient_id, p.token)));
+    if (batch.length === 0) continue;
     let tickets: ExpoTicket[];
     try {
       const res = await fetch(EXPO_PUSH_URL, {
