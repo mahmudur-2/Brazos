@@ -332,3 +332,13 @@ test('R2: a file still there, no answer or no time leaves the files step open, w
   assert.deepEqual(keys(late), ['claim', 'list', 'record']);
   assert.deepEqual(recorded(late), [{ p_id: ROW.id, p_customer: false, p_error: 'files: out of time; customer: out of time' }]);
 });
+
+test('S8 review: a folder in the avatar folder (id null in the list) is never removed by name nor called empty; the step stays open', async () => {
+  const calls = await run(world({
+    claim: () => json([FILES_OPEN]),
+    list: () => json([{ name: 'avatar.jpg', id: 'o1' }, { name: 'deep', id: null }]),
+  }));
+  assert.deepEqual(keys(calls), ['claim', 'list', 'customer', 'record']);
+  assert.deepEqual(files(calls), []);
+  assert.deepEqual(recorded(calls), [{ p_id: ROW.id, p_customer: true, p_error: 'files: a folder is left' }]);
+});

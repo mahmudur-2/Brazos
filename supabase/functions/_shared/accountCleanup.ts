@@ -130,8 +130,8 @@ async function deleteCustomer(run: CleanupRun, id: string): Promise<string | nul
   return `${said}; read: ${read.status} ${read.status === 200 ? 'not deleted' : codeOf(read.body)}`;
 }
 
-/** S8 R2: the names in the account's avatar folder, or null (no answer), or 'late'. */
-async function avatarFiles(run: CleanupRun, userId: string): Promise<string[] | null | 'late'> {
+/** S8 R2: the names in the account's avatar folder, or null (no answer), 'late', or 'folder'. */
+async function avatarFiles(run: CleanupRun, userId: string): Promise<string[] | null | 'late' | 'folder'> {
   if (!run.mayStart()) return 'late';
   const a = await answerOf(run, `${run.supabaseUrl}/storage/v1/object/list/${AVATARS}`, {
     method: 'POST',
@@ -139,7 +139,10 @@ async function avatarFiles(run: CleanupRun, userId: string): Promise<string[] | 
     body: JSON.stringify({ prefix: userId, limit: 100, offset: 0 }),
   });
   if (a === null || a.status !== 200 || !Array.isArray(a.body)) return null;
-  return (a.body as Fields[]).map((f) => `${userId}/${String(f?.name)}`);
+  const entries = a.body as Fields[];
+  // S8 review: a folder (id null) holds files this one-level list cannot name; never called empty.
+  if (entries.some((f) => f?.id === null)) return 'folder';
+  return entries.map((f) => `${userId}/${String(f?.name)}`);
 }
 
 /** S8 R2: the files step. Null when done and recorded; else its reason. */
@@ -155,6 +158,7 @@ async function removeFiles(run: CleanupRun, rpc: (args: Fields) => RequestInit, 
     files = await avatarFiles(run, row.user_id);
   }
   if (files === 'late') return 'files: out of time';
+  if (files === 'folder') return 'files: a folder is left';
   if (files === null) return 'files: no answer';
   if (files.length > 0) return `files: ${files.length} left`;
   if (!run.mayStart()) return 'files: out of time';
