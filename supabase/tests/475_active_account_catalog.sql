@@ -386,8 +386,9 @@ insert into access_pins values
   ('public.begin_job_payment(uuid)',                                        '93a4168243232c6e49461899b970aa1f'),
   ('public.begin_tip_payment(uuid,integer)',                                '8c5391ae2d73726b9a281052df59baec'),
   ('public.account_cleanup_guard()',                                        '82e6c268b146873ea3bec3520af00570'),
-  ('public.payment_unsettled_for(public.payments,uuid)',                    '703bbb657a2d18f9c9065c444c26b649'),
-  ('public.account_deletion_blockers()',                                    'b2d99a0b5d82caa08c1718505583954c'),
+  -- S4 (money_still_owed) restates these two and notify_attention_admins(), pinned here from that file on.
+  ('public.payment_unsettled_for(public.payments,uuid)',                    '5e367ffe5dba2785890a548c60a9716b'),
+  ('public.account_deletion_blockers()',                                    'd484162741a4ec3c6c6611c7ba938756'),
   ('public.delete_my_account()',                                            '6b2f3f2edf774b58a360230e77721262'),
   ('public.claim_account_cleanups(integer)',                                '38c19cbd9e08d261f9634b28101e0ab8'),
   ('public.record_account_cleanup(uuid,boolean,text)',                      'd50d86621a0ecfb4f36cd339b921aa68'),
@@ -398,7 +399,7 @@ insert into access_pins values
   ('public.admin_issue_options(uuid,uuid)',                                 '9cb81252e7d2cf0e67753d753a7cb696'),
   ('public.admin_attention()',                                              'e2f74c9383eb46e3376431320eed1a17'),
   ('public.admin_decide_issue(uuid,text)',                                  '7f5fa48481d00a380426ed2ef381a97d'),
-  ('public.notify_attention_admins()',                                      '6468d643eb6777a0951de47589ae4171'),
+  ('public.notify_attention_admins()',                                      '0ec35c8530ec9fe65ceec987bb612966'),
   ('public.install_admin_attention_schedule()',                             'ed9b8d5a3175ada46c79f1859fb80842'),
   ('public.refuse_admin_decision_change()',                                 'fff2268ca62a2c4cea9b310a97c0da54'),
   -- O1 (admin_attention) restates the money list's code map with five lines changed

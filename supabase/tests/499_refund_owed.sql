@@ -1,8 +1,9 @@
 -- 499_refund_owed.sql — money M2, A9 item g: payment_refund_owed(payments), one answer to "is a
 -- refund still owed". Every step reads three things together: the answer; whether the refund queue
 -- (refunds_ready) holds the row; and the refund codes of the owner's list (payment_attention). The
--- answer is true when one of the other two holds the refund. Two known edges (A12-01) are tested as
--- limits: R7b (b) and R10 (a); there the answer is not what the customer is still owed.
+-- answer is true when one of the other two holds the refund. One known edge (A12-01) is tested as a
+-- limit: R7b (b); there the answer is not what the customer is still owed. R10 tested edge (a), which
+-- S4 (20261128030000_money_still_owed.sql) closed: a partly lost dispute no longer marks it refunded.
 --
 --   R1  nothing asked: false.
 --   R2  queued, not sent: true (in the queue).
@@ -19,9 +20,9 @@
 --       refunded): false.
 --   R9  the function: not security definer, stable, its search_path, no grant to service_role,
 --       authenticated or anon.
---   R10 KNOWN LIMIT (a): a card dispute for part of the charge, lost before the refund asked was
---       sent: the payment is refunded, so false, although part of the refund asked can still be owed.
---       The owner's list says so (A12-01): refund_after_dispute_lost.
+--   R10 (was KNOWN LIMIT (a), closed by S4): a card dispute for part of the charge, lost before the
+--       refund asked was sent: the payment stays held and the rest is owed. The owner's list says so
+--       (A12-01): refund_after_dispute_lost.
 --   R11 that line word for word. R12 a hand refund of a part keeps it; the rest ends it (refunded
 --       plus disputed reach the refund asked). R8b: a dispute for the whole charge never shows it.
 --   T1-T5 (A13-01) a second dispute: only lost disputes count; one with no known result keeps the
@@ -212,8 +213,8 @@ select is((select p.prosecdef::text || '/' || p.provolatile::text || '/' || arra
   'R9: not security definer, stable, search_path public, pg_temp, no grant to service_role, authenticated or anon');
 
 -- ---------------------------------------------------------------------------
--- R10. KNOWN LIMIT (a), A12-01: a card dispute for 1,000 of the charge, lost before the refund of the
--- whole charge was sent.
+-- R10. Was KNOWN LIMIT (a), A12-01 (closed by S4): a card dispute for 1,000 of the charge, lost before
+-- the refund of the whole charge was sent.
 -- ---------------------------------------------------------------------------
 select tests.ro_job('RO-R10 part dispute', 5000, :'c1', :'w1') as jq \gset
 select tests.ro_pid(:'jq') as pq \gset
@@ -227,8 +228,8 @@ select tests.ro_event('evt_ro_q2', 'charge.dispute.closed', jsonb_build_object(
   'id', 'dp_ro_q', 'object', 'dispute', 'status', 'lost', 'amount', 1000, 'payment_intent', :'iq'));
 select is((select status::text || '/' || refund_cents || '/' || coalesce(refunded_cents, 0) || '/' || chargeback_cents
              from public.payments where id = :'pq') || '/' || tests.ro_says(:'pq'),
-  'refunded/' || :cq || '/0/1000/false/false/refund_after_dispute_lost',
-  'R10 (KNOWN LIMIT (a), A12-01): the bank returned 1,000 of the charge, the refund asked was never sent, and the payment is marked refunded: false, although the rest of the refund asked can still be owed; the owner''s list says so (refund_after_dispute_lost; was no line)');
+  'held/' || :cq || '/0/1000/true/false/refund_after_dispute_lost',
+  'R10 (A12-01; S4 closed KNOWN LIMIT (a)): the bank returned 1,000 of the charge, the refund asked was never sent: the payment stays held (was: refunded) and the rest is owed (was: false); the owner''s list says so (refund_after_dispute_lost)');
 
 -- R11 (A12-01): that line, word for word: since the dispute's close, overdue, the rest, the owner
 -- finishes it in Stripe.
@@ -285,11 +286,11 @@ end $$;
 select tests.ro_lost_part('RO-T1 second dispute', 't1', :'c1', :'w1') as pt \gset
 select refund_cents as rt from public.payments where id = :'pt' \gset
 select is(tests.ro_line(:'pt'),
-  'refund_after_dispute_lost/' || (:rt - 1000)::text || '/true/true/stripe/refund asked ' || :rt || ', refunded in Stripe 0, card disputes lost 1000: the payment is refunded and the app sends nothing more; refund the rest by hand in Stripe after checking what the customer got back',
+  'refund_after_dispute_lost/' || (:rt - 1000)::text || '/true/true/stripe/refund asked ' || :rt || ', refunded in Stripe 0, card disputes lost 1000: the app sends nothing more; refund the rest by hand in Stripe after checking what the customer got back',
   'T1a: a dispute of 1,000 lost: the first code, R less 1,000, its detail');
 select tests.ro_dispute_part('evt_ro_t1_b1', 'charge.dispute.created', :'pt', 'dp_ro_t1_b', 'needs_response', :rt - 1000);
 select is(tests.ro_line(:'pt'),
-  'refund_after_dispute_pending/' || (:rt - 1000)::text || '/true/true/bank/refund asked ' || :rt || ', refunded in Stripe 0, card disputes lost 1000, other card disputes with no known result ' || (:rt - 1000)::text || ': the payment is refunded and the app sends nothing more; wait for the bank before any refund by hand',
+  'refund_after_dispute_pending/' || (:rt - 1000)::text || '/true/true/bank/refund asked ' || :rt || ', refunded in Stripe 0, card disputes lost 1000, other card disputes with no known result ' || (:rt - 1000)::text || ': the app sends nothing more; wait for the bank before any refund by hand',
   'T1b: a second dispute for the rest opens: the line STAYS, the pending code, the same amount and since, the detail names 1,000 lost and the rest with no known result (was: no line)');
 select is((select a.reason from public.payment_attention a where a.payment_id = :'pt' and a.what = 'refund'),
   'The customer won a card dispute with their bank for part of this charge, and the refund the app asked for had not fully gone through. The app no longer sends that refund. The bank has not decided another dispute for this charge, or the app cannot tell its result. Do not refund by hand yet. Answer the open dispute in Stripe and wait for the bank. If Stripe shows no open dispute, ask your developer.',

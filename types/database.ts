@@ -4618,6 +4618,10 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      payment_lost_dispute_cents: {
+        Args: { p: Database["public"]["Tables"]["payments"]["Row"] }
+        Returns: number
+      }
       payment_money_clear: {
         Args: { p: Database["public"]["Tables"]["payments"]["Row"] }
         Returns: boolean
