@@ -84,11 +84,6 @@ export function useJobOwnerActions(jobId: string, posterId: string, status: stri
         { event: 'INSERT', schema: 'public', table: 'job_offers', filter: `job_id=eq.${jobId}` },
         loadCount
       )
-      .on(
-        'postgres_changes',
-        { event: 'DELETE', schema: 'public', table: 'job_offers', filter: `job_id=eq.${jobId}` },
-        loadCount
-      )
       .subscribe();
 
     return () => {

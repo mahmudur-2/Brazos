@@ -68,7 +68,7 @@ function publishedByMigrations() {
 test('every postgres_changes subscription names a public table literally', () => {
   const { sites, literals } = appSubscriptions();
   // The sweep must be finding the call sites; a rename that emptied it would pass silently.
-  assert.ok(sites.length >= 13, `expected the 13 known subscriptions, saw ${sites.length}`);
+  assert.ok(sites.length >= 12, `expected the 12 known subscriptions, saw ${sites.length}`);
   assert.equal(
     sites.length,
     literals,
