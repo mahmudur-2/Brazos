@@ -327,6 +327,18 @@ test('[static] F12: a list\'s first rows cascade in once, and never replay', () 
   assert.doesNotMatch(strip(read('screens/ChatScreen.tsx')), /<EntranceView/);
 });
 
+test('[static] look 2.3: Profile and Edit Profile arrive with the entrance on a switch, never on the first mount, with the same gap', () => {
+  const profile = strip(read('screens/ProfileScreen.tsx'));
+  assert.match(profile, /const contentShown = useEntered\(!loading\);/);
+  // One entrance around the scroll content, re-mounted by the switch; it carries the content gap.
+  assert.match(
+    profile,
+    /contentContainerStyle=\{\[styles\.content, \{ paddingBottom: navClearance \}\]\}[\s\S]*?>\s*<EntranceView key=\{isEditing \? 'edit' : 'hub'\} skip=\{!contentShown\} style=\{\{ gap: contentGap \}\}>/
+  );
+  assert.equal(profile.match(/<EntranceView\b/g)?.length, 1);
+  assert.match(profile, /<\/EntranceView>\s*<\/ScrollView>/);
+});
+
 test('[executed] F12: a fade to or from nothing keeps its hue (clearAlpha)', async () => {
   const { stripTypeScriptTypes } = await import('node:module');
   const js = stripTypeScriptTypes(read('ui/colorAlpha.ts'), { mode: 'strip' });

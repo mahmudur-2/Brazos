@@ -26,6 +26,7 @@ import { Avatar } from '../components/Avatar';
 import { AvatarPressable } from '../components/AvatarPressable';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
+import { EntranceView } from '../components/EntranceView';
 import { CategoryAccordion } from '../components/CategoryAccordion';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PhotoViewer } from '../components/PhotoViewer';
@@ -33,6 +34,7 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { TextField } from '../components/TextField';
 import { useAuth } from '../hooks/useAuth';
+import { useEntered } from '../hooks/useEntrance';
 import { DropdownBody, DropdownChevron } from '../components/DropdownReveal';
 import { useProfile } from '../hooks/useProfile';
 import { useUnreadNotificationCount } from '../hooks/useUnreadNotificationCount';
@@ -236,6 +238,9 @@ export function ProfileScreen() {
   const { params } = useRoute<RouteProp<ProfileStackParamList, 'ProfileMain'>>();
   const { user, logout } = useAuth();
   const { profile, loading, setProfile } = useProfile();
+  // Look order 2.3: the content is simply there when it first shows; a switch between the hub and
+  // Edit Profile re-mounts the one EntranceView below (its key), and that arrival enters.
+  const contentShown = useEntered(!loading);
   const { mode } = useMode();
 
   const [isEditing, setIsEditing] = useState(false);
@@ -754,10 +759,11 @@ export function ProfileScreen() {
         // The edit form has text inputs: the shared keyboard-aware column (native-ui rule).
         <KeyboardAvoid style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
-          contentContainerStyle={[styles.content, { gap: contentGap, paddingBottom: navClearance }]}
+          contentContainerStyle={[styles.content, { paddingBottom: navClearance }]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          <EntranceView key={isEditing ? 'edit' : 'hub'} skip={!contentShown} style={{ gap: contentGap }}>
           {/* 2026-09-29 (LUX-LIST-2 #7) — YOU FIRST, THEN YOUR MODE. The card
               is who you are here: photo, name, the revealed rating (it opens
               the reviews) or "No reviews yet", and "View profile" — the whole
@@ -1226,6 +1232,7 @@ export function ProfileScreen() {
               </Card>
             </>
           ) : null}
+          </EntranceView>
         </ScrollView>
         </KeyboardAvoid>
       )}
