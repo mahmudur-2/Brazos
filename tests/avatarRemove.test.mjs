@@ -10,7 +10,7 @@ import { loadModule, read } from './loadModule.mjs';
 
 globalThis.__DEV__ = false;
 
-function storageWorld(listAnswer) {
+function storageWorld(listAnswer, removeAnswer = (paths) => ({ data: paths.map((name) => ({ name })), error: null })) {
   const world = { lists: [], removes: [] };
   world.client = {
     storage: {
@@ -21,7 +21,7 @@ function storageWorld(listAnswer) {
         },
         remove: async (paths) => {
           world.removes.push({ bucket, paths });
-          return { data: paths.map((name) => ({ name })), error: null };
+          return removeAnswer(paths);
         },
       }),
     },
@@ -33,7 +33,7 @@ async function storageFor(world) {
   return loadModule('lib/storage.ts', {
     './mediaMetadata': {},
     './supabase': { supabase: world.client },
-    './uploadRules': {},
+    './uploadRules': { DELETE_UNFINISHED_MESSAGE: 'unfinished' },
   });
 }
 
@@ -52,6 +52,14 @@ test('R2: an empty folder sends no removal; a failed list is an error', async ()
   const failed = storageWorld(() => ({ data: null, error: new Error('down') }));
   assert.equal((await (await storageFor(failed)).removeAvatarFiles('u1')).error?.message, 'down');
   assert.deepEqual(failed.removes, []);
+});
+
+test('S8 review: a removal that answers no error but removes fewer files than named is not done', async () => {
+  const list = () => ({ data: [{ name: 'avatar.jpg' }, { name: 'avatar.png' }], error: null });
+  for (const removeAnswer of [() => ({ data: [{ name: 'u1/avatar.jpg' }], error: null }), () => ({ data: null, error: null })]) {
+    const world = storageWorld(list, removeAnswer);
+    assert.equal((await (await storageFor(world)).removeAvatarFiles('u1')).error?.message, 'unfinished');
+  }
 });
 
 test('[static] R2: "Remove Photo" removes the files once the profile no longer names the photo', () => {

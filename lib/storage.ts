@@ -254,8 +254,11 @@ export async function removeAvatarFiles(userId: string): Promise<{ error: Error 
   const { data, error } = await supabase.storage.from(AVATAR_BUCKET).list(userId);
   if (error || !data) return { error: error ?? new Error(DELETE_UNFINISHED_MESSAGE) };
   if (data.length === 0) return { error: null };
-  const removed = await supabase.storage.from(AVATAR_BUCKET).remove(data.map((file) => `${userId}/${file.name}`));
-  return { error: removed.error };
+  const paths = data.map((file) => `${userId}/${file.name}`);
+  const removed = await supabase.storage.from(AVATAR_BUCKET).remove(paths);
+  if (removed.error) return { error: removed.error };
+  // S8 review: no error but fewer files removed than named (a file the rules kept) is not done.
+  return { error: removed.data && removed.data.length >= paths.length ? null : new Error(DELETE_UNFINISHED_MESSAGE) };
 }
 
 /**
