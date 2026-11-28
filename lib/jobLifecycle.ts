@@ -243,16 +243,6 @@ export function jobPillLabel(
 }
 
 /**
- * The stage word for a derivation run WITHOUT the payment (a worker's route
- * screen): raw assigned arrives as pending_payment there whether or not the
- * money is held, so it reads the hire's stage word, Booked — never "Awaiting
- * payment", which would claim a funding fact this caller never read.
- */
-export function paymentBlindStageLabel(state: JobLifecycleState): string {
-  return state === 'pending_payment' ? STAGE.booked : JOB_LIFECYCLE_LABELS[state];
-}
-
-/**
  * The tracking timeline (screens 33/56): the ordered march from hire to done.
  * Returns the index of the CURRENT step, or -1 for states off the track
  * (open, cancelled, …). disputed sits at the awaiting_approval position —
@@ -308,13 +298,6 @@ export function deriveMyJobsTab(state: JobLifecycleState): MyJobsTab {
     default:
       return 'active';
   }
-}
-
-/** "41h" / "<1h" — the remaining run of phase51's release clock. */
-export function releaseCountdownLabel(deadlineMs: number, nowMs: number): string {
-  const remainingMs = deadlineMs - nowMs;
-  if (remainingMs < 3_600_000) return '<1h';
-  return `${Math.floor(remainingMs / 3_600_000)}h`;
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;

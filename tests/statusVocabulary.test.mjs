@@ -41,7 +41,7 @@ const read = (path) => readFileSync(join(root, path), 'utf8');
 const lifecycleSource = read('lib/jobLifecycle.ts');
 
 // Executed against the real canonical module, not its prose.
-const { JOB_LIFECYCLE_LABELS, STAGE_TRACK, jobPillLabel, paymentBlindStageLabel } = await import(
+const { JOB_LIFECYCLE_LABELS, STAGE_TRACK, jobPillLabel } = await import(
   pathToFileURL(join(root, 'lib/jobLifecycle.ts')).href
 );
 
@@ -349,11 +349,8 @@ test('C1 · one set of stage words (pick C1b), and a pill says Paid only once th
   const pills = new Set(['open', 'confirmed', 'en_route', 'arrived', 'in_progress', 'completed', 'cancelled'].map((s) => jobPillLabel(s, null)));
   pills.add(jobPillLabel('completed', 'released'));
   assert.deepEqual([...pills].sort(), ['Booked', 'Cancelled', 'Done', 'Here', 'On the way', 'Open', 'Paid', 'Working']);
-  // An unfunded hire is never called Booked when the payment was read…
+  // An unfunded hire is never called Booked when the payment was read.
   assert.equal(JOB_LIFECYCLE_LABELS.pending_payment, 'Awaiting payment');
-  // …and a payment-blind caller never claims "Awaiting payment" it did not read.
-  assert.equal(paymentBlindStageLabel('pending_payment'), 'Booked');
-  assert.equal(paymentBlindStageLabel('arrived'), 'Here');
 });
 
 test('[static] C1 · every stage surface reads its words from lib/jobLifecycle.ts — no second vocabulary', () => {
