@@ -109,14 +109,14 @@ select is((select a.reason || ' / ' || a.finish from public.admin_attention() a 
   '1b: the line''s sentence: the refund is here, paying the worker is the developer''s');
 select tests.clear_auth();
 select is((select md5(string_agg(code || '|' || reason || '|' || finish, E'\n' order by code)) || ' ' || count(*)
-             from public.payment_attention_codes() where code not in ('job_closed_money_held', 'transfer_reversed', 'tip_payee_gone', 'refund_failed', 'refund_failed_several')),
+             from public.payment_attention_codes() where code not in ('job_closed_money_held', 'transfer_reversed', 'tip_payee_gone', 'refund_failed', 'refund_failed_several', 'customer_suspended_held')),
   'fb94bee503446d0230a46b866f11c5d7 51',
-  '1c: guard: every other code keeps its sentence and its finish (the digest of the map before O1, without the five codes O1 changed)');
+  '1c: guard: every other code keeps its sentence and its finish (the digest of the map before O1, without the five codes O1 changed and S6''s new one)');
 select is((select reason || ' / ' || finish from public.payment_attention_codes() where code = 'transfer_reversed'),
   'The worker''s payout was taken back in Stripe. To settle this money, ask your developer. / developer',
   '1d: a reversed payout is the developer''s: no line in the app decides it (G-01)');
 select is((select string_agg(code, ',' order by code) from public.payment_attention_codes() where finish = 'app'),
-  'issue_no_show,issue_open,job_closed_money_held,transfer_issue_open',
+  'customer_suspended_held,issue_no_show,issue_open,job_closed_money_held,transfer_issue_open',
   '1e: guard: finish app only on the codes that admin_attention() gives a decision (O1-G)');
 
 -- ---------------------------------------------------------------------------

@@ -337,6 +337,7 @@ select is(
                        'public.record_event_scan(bigint,bigint)', 'public.clear_event_scan_gap(bigint,text)',
                        'public.settlement_send_begin(uuid,text,integer,integer)',
                        'public.record_settlement_sent(uuid,text,text,integer)', 'public.payment_refund_owed(public.payments)',
+                       'public.customer_suspended_hold(public.jobs,public.payments)',
                        'm2_red.ok_sql()']) f
      cross join unnest(array['anon', 'authenticated']) r
     where to_regprocedure(f) is null or has_function_privilege(r, to_regprocedure(f), 'execute')),
@@ -398,18 +399,19 @@ insert into access_pins values
   ('public.record_job_work_start()',                                        'f0f18115bbad15b8592396b962d8038c'),
   ('public.admin_attention_lines()',                                        '0056ed15b5338e5ba70bd48978030b5e'),
   -- S5 (admin_decision_exact) restates the options, the list and the old decision (now refusing), and
-  -- adds the decision on the card the admin read; pinned here from that file on.
-  ('public.admin_issue_options(uuid,uuid)',                                 '781bb3502ac628151765746626f5f10e'),
-  ('public.admin_attention()',                                              '47d35332f0b8970c7c0b27362b9c451b'),
+  -- adds the decision on the card the admin read; pinned here from that file on. S6
+  -- (start_finish_release) restates the options, the list and the decision (customer_suspended_held).
+  ('public.admin_issue_options(uuid,uuid)',                                 'c347b65101f30be32875f3f08e189d51'),
+  ('public.admin_attention()',                                              '3a9fa54fc3aa65ae4a51d50892a6146e'),
   ('public.admin_decide_issue(uuid,text)',                                  '38c2e2131e949fdd3fb8d4e503e64905'),
-  ('public.admin_decide_line(uuid,text,text)',                              'b1134a1632021ff72fbb9e71ea53749b'),
+  ('public.admin_decide_line(uuid,text,text)',                              '5c85a41c1f267b756dabbba6431eb44b'),
   ('public.notify_attention_admins()',                                      '0ec35c8530ec9fe65ceec987bb612966'),
   ('public.install_admin_attention_schedule()',                             'ed9b8d5a3175ada46c79f1859fb80842'),
   ('public.refuse_admin_decision_change()',                                 'fff2268ca62a2c4cea9b310a97c0da54'),
   -- O1 (admin_attention) restates the money list's code map with five lines changed
   -- (job_closed_money_held, transfer_reversed; O1-G: tip_payee_gone, refund_failed,
-  -- refund_failed_several), pinned here from that file on.
-  ('public.payment_attention_codes()',                                      '81c2e22374c1a04789f9fac517c4010d');
+  -- refund_failed_several), pinned here from that file on; S6 adds customer_suspended_held.
+  ('public.payment_attention_codes()',                                      'e5b6144e185fef51620d6ae5ccf718b9');
 
 create function pg_temp.access_pins_broken() returns text language sql as $f$
   select string_agg(a.sig || ' found=' || coalesce(public.function_fingerprint(to_regprocedure(a.sig)), 'none'),

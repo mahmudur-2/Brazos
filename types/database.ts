@@ -4113,6 +4113,13 @@ export type Database = {
       }
       current_user_is_admin: { Args: never; Returns: boolean }
       current_user_is_banned: { Args: never; Returns: boolean }
+      customer_suspended_hold: {
+        Args: {
+          p_job: Database["public"]["Tables"]["jobs"]["Row"]
+          p_payment: Database["public"]["Tables"]["payments"]["Row"]
+        }
+        Returns: boolean
+      }
       deactivate_push_token: { Args: { p_token: string }; Returns: undefined }
       decline_offer: { Args: { p_offer_id: string }; Returns: undefined }
       delete_my_account: { Args: never; Returns: undefined }
