@@ -55,9 +55,7 @@
 // cents greater than zero, starts a TIP instead of the job payment: the one
 // difference is which RPC the database decides with — begin_tip_payment(),
 // called AS THE CALLER exactly as begin_job_payment() is, with the caller's
-// own token and the publishable key. A pre-read comes first (SM-03 c): an earlier
-// unfunded tip row whose intent is settled is answered as confirmed, and a read that
-// fails for a moment refuses. begin_tip_payment() enforces the kill switch,
+// own token and the publishable key. begin_tip_payment() enforces the kill switch,
 // ownership, that the job is completed, that the job payment released first,
 // one tip per job and both tip ceilings — and its refusals are passed through
 // verbatim, as the job path's are. Everything after step 1 is shared and
@@ -89,10 +87,22 @@
 // (requires_action) gets the same answer and no second push. Any other
 // failure is the provider's: 502, no push; `ambiguous: true` when the charge's
 // outcome is unknown, so the app watches the ledger instead of guessing.
+//
+// ---------------------------------------------------------------------------
+// S1 (2026-11-28) — STRIPE'S ANSWER BEFORE A NEW CHARGE
+// ---------------------------------------------------------------------------
+// begin_job_payment() and begin_tip_payment() never void a row whose intent may still take money
+// (20261128020000_stripe_truth_first.sql): they refuse with hint earlier_payment_open and that row's
+// id. endEarlier() then asks the provider the way process-settlements' intent pass does (cancel, then
+// read when the cancel proves nothing) and records only what intentReading proves, through the
+// webhook's two doors; the database is then asked once more. A resumed row whose intent the provider
+// cancelled is ended the same way. Anything else refuses: an unreadable answer never counts as
+// "nothing settled".
 // ============================================================================
 
 import { notConfigured, PUBLISHABLE_KEY, SECRET_KEY, serviceHeaders, verifiedUser } from '../_shared/serviceAuth.ts';
 import { refuseUnadmitted } from '../_shared/rateLimit.ts';
+import { intentReading } from '../process-settlements/classify.mjs';
 
 const STRIPE_API = 'https://api.stripe.com';
 
@@ -171,41 +181,52 @@ function isSettled(status: unknown): boolean {
   return status === 'succeeded' || status === 'processing' || status === 'requires_capture';
 }
 
-/** SM-03 (c): the pre-read could not read the state for a moment, at the database or at the provider. */
-const UNREAD = { payments: 'unread:payments', intent: 'unread:intent' } as const;
+/** S1: a fact the drain's intentReading proved, as the webhook stores it. */
+type Fact = { id: string; type: string; payload: Record<string, unknown> };
 
-/** SM-03 (c): a refused read. A 5xx or 429 is for a moment (unknown); any other refusal is for good (null). */
-function refusedRead(place: 'payments' | 'intent', status: number): string | null {
-  console.error(`create-payment: tip pre-read ${place} ${status}`);
-  return status >= 500 || status === 429 ? UNREAD[place] : null;
+/**
+ * S1: the webhook's own two doors (process-settlements' storeAndApply): the payment_events insert (a 409
+ * means already stored), then apply_payment_event. True when the fact was applied to this payment.
+ */
+async function recordFact(event: Fact, paymentId: string): Promise<boolean> {
+  const stored = await fetch(`${SUPABASE_URL}/rest/v1/payment_events`, {
+    method: 'POST',
+    headers: { ...serviceHeaders(), Prefer: 'return=minimal' },
+    body: JSON.stringify({ id: event.id, type: event.type, account_id: null, payload: event.payload }),
+  });
+  if (!stored.ok && stored.status !== 409) return false;
+  const applied = await serviceRpc('apply_payment_event', { p_event_id: event.id });
+  const answer = (applied.ok ? await applied.json().catch(() => null) : null) as { ok?: unknown; payment_id?: unknown } | null;
+  return answer?.ok === true && answer.payment_id === paymentId;
 }
 
 /**
- * SM-03 (c): the caller's newest unfunded tip row of this job, when its intent is already settled (the
- * sheet went through, the webhook not yet). Read before begin_tip_payment, which would void that row for
- * another amount and charge again. Writes nothing. The row's id: settled. null: no such row, an intent not
- * settled, or a read refused for good (today's path). UNREAD: a throw, a 5xx or a 429 (the caller refuses).
+ * S1: an earlier row of the caller whose intent may still take money, asked at the provider the way
+ * process-settlements' intent pass asks (cancel, then read when the cancel proves nothing). Only what
+ * intentReading proves is recorded. 'ended': the intent can take no more money (cancelled and stamped, or a
+ * late success on a voided row, whose refund the fact queued); a new row may begin. 'confirmed': the provider
+ * took this unfunded row's money, now held. 'unknown': anything else; nothing may replace the row yet.
  */
-async function settledTipId(jobId: string, payerId: string): Promise<string | null> {
-  let place: 'payments' | 'intent' = 'payments';
-  try {
-    const read = await fetch(
-      `${SUPABASE_URL}/rest/v1/payments?job_id=eq.${encodeURIComponent(jobId)}&payer_id=eq.${encodeURIComponent(payerId)}` +
-        '&kind=eq.tip&status=eq.unfunded&provider_ref=not.is.null&select=id,provider_ref&order=created_at.desc&limit=1',
-      { headers: serviceHeaders() }
-    );
-    if (!read.ok) return refusedRead(place, read.status);
-    const rows = (await read.json()) as unknown;
-    const row = Array.isArray(rows) ? (rows[0] as { id?: unknown; provider_ref?: unknown } | undefined) : undefined;
-    if (typeof row?.id !== 'string' || typeof row.provider_ref !== 'string') return null;
-    place = 'intent';
-    const intent = await stripeGet(`/v1/payment_intents/${encodeURIComponent(row.provider_ref)}`);
-    if (!intent.ok) return refusedRead(place, intent.status);
-    return isSettled(intent.body.status) ? row.id : null;
-  } catch {
-    console.error(`create-payment: tip pre-read ${place} threw`);
-    return UNREAD[place];
+async function endEarlier(paymentId: string, payerId: string): Promise<'ended' | 'confirmed' | 'unknown'> {
+  const read = await fetch(
+    `${SUPABASE_URL}/rest/v1/payments?id=eq.${encodeURIComponent(paymentId)}&payer_id=eq.${encodeURIComponent(payerId)}` +
+      '&select=provider_ref,status',
+    { headers: serviceHeaders() }
+  );
+  const rows = (read.ok ? await read.json().catch(() => null) : null) as unknown;
+  const row = Array.isArray(rows) ? (rows[0] as { provider_ref?: unknown; status?: unknown } | undefined) : undefined;
+  if (typeof row?.provider_ref !== 'string') return 'unknown';
+  const ref = row.provider_ref;
+  const path = `/v1/payment_intents/${encodeURIComponent(ref)}`;
+  let reading = intentReading(ref, await stripe(`${path}/cancel`, { cancellation_reason: 'abandoned' }), 'cancel');
+  if (reading.event === null) reading = intentReading(ref, await stripeGet(path), 'read');
+  if (reading.event === null || !(await recordFact(reading.event, paymentId))) {
+    console.error(`create-payment: earlier payment ${paymentId}: ${reading.answer}`);
+    return 'unknown';
   }
+  if (reading.state === 'succeeded') return row.status === 'unfunded' ? 'confirmed' : 'ended';
+  const stamped = await serviceRpc('record_intent_cancel', { p_payment_id: paymentId, p_final: true });
+  return stamped.ok ? 'ended' : 'unknown';
 }
 
 // SM-04: the one exit. An answer of 500 or more that leaves before the confirm call (the only call that
@@ -281,35 +302,51 @@ async function createPayment(req: Request, charging: { now: boolean }): Promise<
     // returns the unfunded row, creating it if this is the first attempt.
     // With a tip amount, begin_tip_payment() decides instead — same token,
     // same key — and returns the unfunded TIP row (R6c, D4).
-    if (tipAmountCents != null) {
-      const settledTip = await settledTipId(jobId, caller.id);
-      if (settledTip === UNREAD.payments) return json({ error: 'Could not start this payment.' }, 500);
-      if (settledTip === UNREAD.intent) return json({ error: 'The payment provider is unavailable right now.' }, 502);
-      if (settledTip) return json({ paymentId: settledTip, confirmed: true });
-    }
-    const begun = tipAmountCents != null
-      ? await fetch(`${SUPABASE_URL}/rest/v1/rpc/begin_tip_payment`, {
-          method: 'POST',
-          headers: { apikey: PUBLISHABLE_KEY, Authorization: auth, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ p_job_id: jobId, p_amount_cents: tipAmountCents }),
-        })
-      : await fetch(`${SUPABASE_URL}/rest/v1/rpc/begin_job_payment`, {
-      method: 'POST',
-      headers: { apikey: PUBLISHABLE_KEY, Authorization: auth, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p_job_id: jobId }),
-    });
+    // S1: one more round at most, after endEarlier ended the row the database would not replace.
+    let payment: PaymentRow = {};
+    let resumed: Awaited<ReturnType<typeof stripeGet>> | null = null;
+    for (let round = 1; ; round++) {
+      const begun = tipAmountCents != null
+        ? await fetch(`${SUPABASE_URL}/rest/v1/rpc/begin_tip_payment`, {
+            method: 'POST',
+            headers: { apikey: PUBLISHABLE_KEY, Authorization: auth, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ p_job_id: jobId, p_amount_cents: tipAmountCents }),
+          })
+        : await fetch(`${SUPABASE_URL}/rest/v1/rpc/begin_job_payment`, {
+        method: 'POST',
+        headers: { apikey: PUBLISHABLE_KEY, Authorization: auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_job_id: jobId }),
+      });
 
-    if (!begun.ok) {
-      // Its refusals were written in R4 to be read by a person. Pass the
-      // message through rather than inventing one on top of it.
-      const detail = (await begun.json().catch(() => ({}))) as { message?: string };
-      const message = detail.message ?? 'Could not start this payment.';
-      const status = begun.status >= 400 && begun.status < 500 ? begun.status : 500;
-      console.error(`create-payment: ${tipAmountCents != null ? 'begin_tip_payment' : 'begin_job_payment'} ${begun.status}: ${message}`);
-      return json({ error: message }, status);
-    }
+      if (!begun.ok) {
+        // Its refusals were written in R4 to be read by a person. Pass the
+        // message through rather than inventing one on top of it.
+        const detail = (await begun.json().catch(() => ({}))) as { message?: string; hint?: string; details?: string };
+        // S1: an earlier row whose intent may still take money; the provider answers first.
+        if (detail.hint === 'earlier_payment_open') {
+          const earlier = round === 1 && detail.details ? await endEarlier(detail.details, caller.id) : 'unknown';
+          if (earlier === 'ended') continue;
+          if (earlier === 'confirmed') return json({ paymentId: detail.details, confirmed: true });
+          return json({ error: 'The payment provider is unavailable right now.' }, 502);
+        }
+        const message = detail.message ?? 'Could not start this payment.';
+        const status = begun.status >= 400 && begun.status < 500 ? begun.status : 500;
+        console.error(`create-payment: ${tipAmountCents != null ? 'begin_tip_payment' : 'begin_job_payment'} ${begun.status}: ${message}`);
+        return json({ error: message }, status);
+      }
 
-    const payment = (await begun.json()) as PaymentRow;
+      payment = (await begun.json()) as PaymentRow;
+      // S1 (P1-12): a resumed row's intent is read here (step 3 uses this answer); one the provider
+      // cancelled is ended like an earlier row, never handed to the sheet.
+      resumed = typeof payment.provider_ref === 'string' && payment.provider_ref
+        ? await stripeGet(`/v1/payment_intents/${encodeURIComponent(payment.provider_ref)}`)
+        : null;
+      if (resumed?.ok && resumed.body.status === 'canceled') {
+        if (round === 1 && payment.id && (await endEarlier(payment.id, caller.id)) === 'ended') continue;
+        return json({ error: 'The payment provider is unavailable right now.' }, 502);
+      }
+      break;
+    }
     const paymentId = payment.id ?? '';
     const userId = caller.id;
     const amount = payment.charge_amount_cents;
@@ -364,20 +401,18 @@ async function createPayment(req: Request, charging: { now: boolean }): Promise<
     // A2: a row that already names its intent is resumed from the provider and
     // never created again — the idempotency key lasts about 24 hours, and a POST
     // after that minted a second intent the ledger never named. If that read
-    // fails, this request fails; it never falls back to a POST.
+    // (made in step 1, S1) fails, this request fails; it never falls back to a POST.
     const storedRef = typeof payment.provider_ref === 'string' ? payment.provider_ref : '';
-    const intent = storedRef
-      ? await stripeGet(`/v1/payment_intents/${encodeURIComponent(storedRef)}`)
-      : await stripe(
-          '/v1/payment_intents',
-          {
-            amount: String(amount),
-            currency: 'usd',
-            customer: customerId,
-            'metadata[payment_id]': paymentId,
-          },
-          `brazos-intent-${paymentId}`
-        );
+    const intent = resumed ?? await stripe(
+      '/v1/payment_intents',
+      {
+        amount: String(amount),
+        currency: 'usd',
+        customer: customerId,
+        'metadata[payment_id]': paymentId,
+      },
+      `brazos-intent-${paymentId}`
+    );
     if (!intent.ok || typeof intent.body.id !== 'string' || typeof intent.body.client_secret !== 'string') {
       console.error(`create-payment: intent ${intent.status}: ${JSON.stringify(intent.body).slice(0, 300)}`);
       return json({ error: 'The payment provider is unavailable right now.' }, 502);
@@ -399,6 +434,16 @@ async function createPayment(req: Request, charging: { now: boolean }): Promise<
       });
       if (!attached.ok) {
         throw new Error(`attach_provider_ref failed: ${attached.status} ${(await attached.text()).slice(0, 200)}`);
+      }
+      // S1 (R2): another request may have voided the row while this intent was made (a row with no intent
+      // yet may be replaced). Such an intent is never handed out or confirmed; the drain cancels it
+      // (intents_to_cancel offers the voided row it is attached to).
+      const live = await fetch(`${SUPABASE_URL}/rest/v1/payments?id=eq.${encodeURIComponent(paymentId)}&select=status`, {
+        headers: serviceHeaders(),
+      });
+      const rows = (live.ok ? await live.json().catch(() => null) : null) as unknown;
+      if (!Array.isArray(rows) || (rows[0] as { status?: unknown } | undefined)?.status !== 'unfunded') {
+        return json({ error: 'The payment provider is unavailable right now.' }, 502);
       }
     }
     const intentId = intent.body.id;
@@ -473,7 +518,8 @@ async function createPayment(req: Request, charging: { now: boolean }): Promise<
         return json({ error: 'Your card was declined. Protect the payment in Checkout.', declined: true }, 402);
       }
       // Anything else is the provider's. When the outcome is unknown, the app watches the ledger.
-      const ambiguous = confirmed.status >= 500 || failure?.code === 'payment_intent_unexpected_state';
+      // S1 (P1-10): a 2xx that is neither a success nor a decline (a cut body) is unknown too.
+      const ambiguous = confirmed.ok || confirmed.status >= 500 || failure?.code === 'payment_intent_unexpected_state';
       return json({ error: 'The payment provider is unavailable right now.', ambiguous }, 502);
     }
 

@@ -380,6 +380,9 @@ select public.attach_provider_ref(:'p3a', 'pi_j3a');
 select is(tests.r4_event('evt_j3_cancel', 'payment_intent.canceled', :'p3a'::text, '{"id":"pi_j3a"}'::jsonb) ->> 'ok', 'true',
   '4: payment_intent.canceled applies to the unfunded row');
 select is((select status::text from public.payments where id = :'p3a'), 'voided', '4: the unfunded row is voided');
+-- S1 (stripe_truth_first): its cancel stamped final, as create-payment or the drain records it; until then
+-- begin_job_payment makes no new row (507_stripe_truth_first.sql B5b).
+select public.record_intent_cancel(:'p3a', true);
 select tests.authenticate_as(:'customer');
 select (public.begin_job_payment(:'j3')).id as p3 \gset
 insert into fx values ('p3', :'p3');

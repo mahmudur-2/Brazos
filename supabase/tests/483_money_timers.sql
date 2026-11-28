@@ -116,7 +116,8 @@ begin
   perform public.accept_offer(v_offer);
   v_pid := (public.begin_job_payment(v_job)).id;
   perform tests.clear_auth();
-  perform public.attach_provider_ref(v_pid, 'pi_tm_' || left(md5(v_pid::text), 12));
+  -- No intent attached: the sweep voids only such a row (S1, stripe_truth_first; a row with an intent
+  -- goes to the cancel queue, 507_stripe_truth_first.sql R1).
   -- SURGERY: the funding window ended a minute ago.
   update public.payments set funding_due_at = now() - interval '1 minute' where id = v_pid;
   return v_pid;

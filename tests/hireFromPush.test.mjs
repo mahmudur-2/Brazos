@@ -98,7 +98,8 @@ test('[static] create-payment: the opt-in sets or clears the intent\'s future us
   assert.doesNotMatch(fn, /latestSavedCard/, 'never "whichever card is newest"');
   // Only a card decline is a decline; the rest is the provider's, and an unknown outcome is the ledger's.
   assert.match(fn, /const declined =\s*confirmed\.status === 402 \|\|\s*failure\?\.type === 'card_error' \|\|/);
-  assert.match(fn, /const ambiguous = confirmed\.status >= 500 \|\| failure\?\.code === 'payment_intent_unexpected_state';\s*return json\(\{ error: 'The payment provider is unavailable right now\.', ambiguous \}, 502\);/);
+  // S1 (P1-10): a 2xx that is neither a success nor a decline (a cut body) is unknown too.
+  assert.match(fn, /const ambiguous = confirmed\.ok \|\| confirmed\.status >= 500 \|\| failure\?\.code === 'payment_intent_unexpected_state';\s*return json\(\{ error: 'The payment provider is unavailable right now\.', ambiguous \}, 502\);/);
   assert.match(fn, /code: 'no_saved_card' \}, 409\)/);
   assert.match(fn, /if \(declined\) \{\s*await serviceRpc\('enqueue_payment_declined', \{ p_payment_id: paymentId \}\)\.catch\(\(\) => null\);\s*return json\(\{ error: 'Your card was declined\. Protect the payment in Checkout\.', declined: true \}, 402\);/);
   // The webhook marks the row held, as after the sheet; the confirm path returns no secret.

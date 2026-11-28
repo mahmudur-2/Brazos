@@ -25,7 +25,11 @@
 -- FIXTURE SURGERY, DECLARED (each one is a state the product cannot reach in
 -- a single transaction, or cannot reach at all):
 --   * payments.funding_due_at is rewound 25 hours (the 24-hour funding window
---     cannot be waited out) so expire_unfunded_payments() has a row to void.
+--     cannot be waited out) so expire_unfunded_payments() has a row to read.
+--     S1 (stripe_truth_first) took a row with an intent out of its reach, so §1
+--     then voids that row by a raw runner UPDATE, as the sweeper did before.
+--   * §2 records a proven cancel (payment_intent.canceled, record_intent_cancel)
+--     the way create-payment does when begin_job_payment refuses (S1).
 --   * jobs.final_amount_cents is changed by a raw runner UPDATE. No
 --     client-callable RPC writes it after accept_offer — the change-request
 --     flow is R10's — and begin_job_payment reads exactly this column.
@@ -42,7 +46,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(130);
+select plan(131);
 
 -- psql does not interpolate :'vars' inside dollar quotes, so ids also live in
 -- this temp table for the statements throws_ok/lives_ok execute.
@@ -146,10 +150,13 @@ select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 select set_config('role', 'service_role', true);
 select is(
   (select count(*) from public.expire_unfunded_payments() e where e.id = (select v from fx where k = 'p1')),
-  1::bigint,
-  '1: service — expire_unfunded_payments() returns the lapsed row'
+  0::bigint,
+  '1: service — expire_unfunded_payments() leaves the lapsed row: it has an intent (S1, stripe_truth_first)'
 );
 select set_config('role', 'none', true);
+
+-- SURGERY: the void the sweeper wrote before stripe_truth_first (rows voided so still exist).
+update public.payments set status = 'voided', last_error = 'funding window expired', updated_at = now() where id = :'p1';
 
 select is((select status::text from public.payments where id = :'p1'), 'voided',
   '1: runner — the row is voided');
@@ -229,9 +236,10 @@ select is((select refund_cents from public.payments where id = :'p1b'), null::in
   '1: and carries no refund');
 
 -- ---------------------------------------------------------------------------
--- §2. P2 — THE AMOUNT-CHANGED PATH. begin_job_payment voids a stale intent;
---     a late payment on it is refunded exactly as §1; a lost dispute on it
---     records the chargeback without moving the status (§1c's other branch).
+-- §2. P2 — THE AMOUNT-CHANGED PATH. begin_job_payment refuses while the stale
+--     intent lives (S1); the proven cancel voids it; a late payment on it is
+--     refunded exactly as §1; a lost dispute on it records the chargeback
+--     without moving the status (§1c's other branch).
 -- ---------------------------------------------------------------------------
 select tests.r4_hire(:'customer', :'worker', 5000, 'R5b P2 amount changed') as j2 \gset
 select tests.authenticate_as(:'customer');
@@ -244,6 +252,15 @@ insert into fx values ('j2', :'j2'), ('p2', :'p2');
 update public.jobs set final_amount_cents = 6000 where id = :'j2';
 
 select tests.authenticate_as(:'customer');
+select throws_ok($$ select public.begin_job_payment((select v from fx where k = 'j2')) $$,
+  'P0001', 'An earlier payment on this job is still open. Try again in a moment.',
+  '2: customer — S1: no new row while the stale intent may still take money');
+select tests.clear_auth();
+-- create-payment's proven cancel (S1): the fact, then the final stamp.
+select tests.r4_event('evt_r5b_p2_canceled', 'payment_intent.canceled', :'p2'::text, '{"id":"pi_r5b_p2"}'::jsonb);
+select public.record_intent_cancel(:'p2', true);
+
+select tests.authenticate_as(:'customer');
 select (public.begin_job_payment(:'j2')).id as p2b \gset
 select tests.clear_auth();
 insert into fx values ('p2b', :'p2b');
@@ -252,8 +269,8 @@ select isnt(:'p2b'::uuid, :'p2'::uuid,
   '2: customer — begin_job_payment returns a NEW row');
 select is((select status::text from public.payments where id = :'p2'), 'voided',
   '2: the old row is voided');
-select is((select last_error from public.payments where id = :'p2'), 'agreed amount changed before funding',
-  '2: with begin_job_payment''s reason');
+select is((select last_error from public.payments where id = :'p2'), null::text,
+  '2: by the proven cancel, which writes no reason (S1: begin_job_payment no longer voids it)');
 select is((select status::text from public.payments where id = :'p2b'), 'unfunded',
   '2: the new row is unfunded');
 select is((select amount_cents from public.payments where id = :'p2b'), 6000,

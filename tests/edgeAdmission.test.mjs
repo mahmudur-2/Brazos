@@ -20,6 +20,7 @@ const AUTH_IMPORT =
 const ADMIT_IMPORT = /^import \{ refuseUnadmitted \} from '\.\.\/_shared\/rateLimit\.ts';$/m;
 const LOCAL_IMPORT = /^(import \{[^}]+\} from )'\.\/([a-z]+\.mjs)';$/m;
 const SHARED_MJS_IMPORT = /^(import \{[^}]+\} from )'\.\.\/_shared\/([A-Za-z]+\.mjs)';$/m;
+const SIBLING_MJS_IMPORT = /^(import \{[^}]+\} from )'\.\.\/([a-z-]+)\/([a-z]+\.mjs)';$/m;
 
 const admission = await import(toModule(stripTypeScriptTypes(read('supabase/functions/_shared/rateLimit.ts'), { mode: 'strip' })));
 const { ACCOUNT_SUSPENDED, ACCOUNT_INACTIVE, ACCOUNT_UNCHECKED } = admission;
@@ -55,6 +56,8 @@ async function loadOnce(fn) {
   js = js.replace(LOCAL_IMPORT, (_, head, name) => `${head}'${pathToFileURL(join(root, 'supabase/functions', fn, name)).href}';`);
   // A shared plain-JavaScript module (stripeCustomer.mjs, A4-02) too.
   js = js.replace(SHARED_MJS_IMPORT, (_, head, name) => `${head}'${pathToFileURL(join(root, 'supabase/functions/_shared', name)).href}';`);
+  // Another function's plain-JavaScript module (create-payment reads process-settlements' intentReading, S1).
+  js = js.replace(SIBLING_MJS_IMPORT, (_, head, dir, name) => `${head}'${pathToFileURL(join(root, 'supabase/functions', dir, name)).href}';`);
   let handler = null;
   globalThis.Deno = { env: { get: (name) => ENV[name] }, serve: (h) => { handler = h; } };
   await import(toModule(stripTypeScriptTypes(js, { mode: 'strip' })));

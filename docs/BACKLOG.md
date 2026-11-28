@@ -138,15 +138,8 @@ From the lean security verdict (archived 2026-11-08, `_archive/2026-11-lean/SECU
 - The word "Open" has two sizes on the worker's cards (compact card, full row): pick one.
 - The server clock for the post wizard's day list and the "needed today" chip: both read the phone's
   clock today; the server refuses a wrong day.
-- Before `begin_job_payment` starts a new payment row after the time to pay has ended, read the old
-  row's intent at Stripe: today a customer whose first payment settles late can pay twice, and the
-  server refunds the first charge later (`funded_after_void`).
 - Test `504_admin_attention_notice.sql` part 0c proves its point through the helper `tests.o1n_run`,
   not by a direct call of `notify_attention_admins()`.
-- Money, the first item after launch: cancel the superseded payment intent at Stripe before a new
-  one is made, and answer `confirmed` when Stripe refuses because it is settled. Today two phones of
-  one person on the same tip can both pay (the second request voids the first row), and a 200 answer
-  from Stripe with a cut body reads as "not settled"; the repair job refunds the first charge later.
 - `create-payment`: make the saved-card ownership check before the early `confirmed` answer (today
   that answer is about the caller's own row, and no money moves).
 - Tip page: when the app cannot read the tip row after a `confirmed` answer, the notice "Earlier Tip

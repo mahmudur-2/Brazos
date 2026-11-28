@@ -997,10 +997,16 @@ select tests.authenticate_as(:'customer');
 select (public.begin_tip_payment(:'jt', 1000)).id as ta \gset
 select tests.clear_auth();
 select public.attach_provider_ref(:'ta', 'pi_rf_ta');
+-- S1 (stripe_truth_first): a replaced tip's intent is proven cancelled first (create-payment records the
+-- fact and the final stamp); the late charges below then land on voided rows as before.
+select tests.rf_event('evt_rf_ta_canceled', 'payment_intent.canceled', 1800000150, jsonb_build_object('id', 'pi_rf_ta'));
+select public.record_intent_cancel(:'ta', true);
 select tests.authenticate_as(:'customer');
 select (public.begin_tip_payment(:'jt', 1500)).id as tb \gset
 select tests.clear_auth();
 select public.attach_provider_ref(:'tb', 'pi_rf_tb');
+select tests.rf_event('evt_rf_tb_canceled', 'payment_intent.canceled', 1800000150, jsonb_build_object('id', 'pi_rf_tb'));
+select public.record_intent_cancel(:'tb', true);
 select tests.authenticate_as(:'customer');
 select (public.begin_tip_payment(:'jt', 2000)).id as tc \gset
 select tests.clear_auth();

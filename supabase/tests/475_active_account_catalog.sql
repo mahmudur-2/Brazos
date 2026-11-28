@@ -382,8 +382,9 @@ insert into access_pins values
   ('public.active_guard_problem(oid)',                                      '6175984aa9ba32e8b34fdad4d948d3f1'),
   ('public.accept_offer(uuid)',                                             '7801670a56324bdc11f2cc3727b6bd48'),
   ('public.counter_offer(uuid,integer)',                                    'bc49e2216f04e02a7faf2dae2a48cb9f'),
-  ('public.begin_job_payment(uuid)',                                        'bae39f75a789b2a545dae111cebbe961'),
-  ('public.begin_tip_payment(uuid,integer)',                                '7f91c1297c67364dcafd183a61f2496b'),
+  -- S1 (stripe_truth_first) restates the two begin functions, pinned here from that file on.
+  ('public.begin_job_payment(uuid)',                                        '93a4168243232c6e49461899b970aa1f'),
+  ('public.begin_tip_payment(uuid,integer)',                                '8c5391ae2d73726b9a281052df59baec'),
   ('public.account_cleanup_guard()',                                        '82e6c268b146873ea3bec3520af00570'),
   ('public.payment_unsettled_for(public.payments,uuid)',                    '703bbb657a2d18f9c9065c444c26b649'),
   ('public.account_deletion_blockers()',                                    'b2d99a0b5d82caa08c1718505583954c'),

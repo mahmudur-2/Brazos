@@ -32,7 +32,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(22);
+select plan(23);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated;
@@ -318,7 +318,8 @@ select is(
 
 -- ---------------------------------------------------------------------------
 -- 4. J2 (T5): a tip begun at 1000, its intent attached, then changed to 1500 — begin_tip_payment
---    voids the first row — and the first intent is paid anyway.
+--    refuses while that intent lives (S1, stripe_truth_first), the proven cancel voids the first row —
+--    and the first intent is paid anyway (a late event the rule must still refund).
 -- ---------------------------------------------------------------------------
 select tests.ts_hire(:'customer', :'worker', 4000, 'B1 tip job two') as j2 \gset
 insert into fx values ('j2', :'j2');
@@ -329,6 +330,14 @@ select tests.ts_event('evt_ts_j2_transfer', 'transfer.created', :'p2', '{"id":"t
 select tests.ts_tip(:'customer', :'j2', 1000) as t5 \gset
 insert into fx values ('t5', :'t5');
 select public.attach_provider_ref(:'t5', 'pi_ts_t5');
+select tests.authenticate_as(:'customer');
+select throws_ok($$ select public.begin_tip_payment((select v from fx where k = 'j2'), 1500) $$,
+  'P0001', 'An earlier payment on this job is still open. Try again in a moment.',
+  'B1 rule 5 (T5, S1): no new tip row while the first tip''s intent may still take money');
+select tests.clear_auth();
+-- create-payment's proven cancel (S1): the fact, then the final stamp.
+select tests.ts_event('evt_ts_t5_canceled', 'payment_intent.canceled', :'t5', '{"id":"pi_ts_t5"}'::jsonb);
+select public.record_intent_cancel(:'t5', true);
 select tests.ts_tip(:'customer', :'j2', 1500) as t5_next \gset
 select is(
   (select jsonb_build_object(
@@ -339,9 +348,9 @@ select is(
       'next_status', n.status::text,
       'next_amount_cents', n.amount_cents)
      from public.payments f, public.payments n where f.id = :'t5' and n.id = :'t5_next'),
-  jsonb_build_object('first_status', 'voided', 'first_last_error', 'tip amount changed before funding', 'first_refund_cents', null,
+  jsonb_build_object('first_status', 'voided', 'first_last_error', null, 'first_refund_cents', null,
     'next_is_a_new_row', true, 'next_status', 'unfunded', 'next_amount_cents', 1500),
-  'B1 rule 5 (T5 fixture): changing the tip amount once its intent exists voids the first tip row, a real void path'
+  'B1 rule 5 (T5 fixture): once the first tip''s intent is proven cancelled (its row voided by the event, no reason written), the new amount gets a new tip row'
 );
 
 select tests.ts_event('evt_ts_t5_succeeded', 'payment_intent.succeeded', :'t5', '{"id":"pi_ts_t5"}'::jsonb);

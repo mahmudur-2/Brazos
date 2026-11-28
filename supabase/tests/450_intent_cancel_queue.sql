@@ -88,19 +88,30 @@ select tests.clear_auth();
 select is((select status::text from public.payments where id = :'p1'), 'voided', '1a (control): cancel_job voided the unfunded row');
 select ok(tests.ic_queued(:'p1'), '1b: its intent is queued for cancel');
 
--- b. The funding window ran out and the customer opens checkout again (begin_job_payment).
+-- b. The funding window ran out and the customer opens checkout again (begin_job_payment). S1
+-- (stripe_truth_first): the row is not voided unread and no fresh row is made; it is queued as it is,
+-- and the proven cancel (payment_intent.canceled, as create-payment records it) voids it.
 select tests.ic_hire('IC window') as j2 \gset
 select tests.ic_checkout(:'j2') as p2 \gset
 update public.payments set funding_due_at = now() - interval '1 minute' where id = :'p2';
-select tests.ic_checkout(:'j2') as p2b \gset
-select ok(tests.ic_queued(:'p2') and not tests.ic_queued(:'p2b'), '1c: the expired row is queued, its fresh row is not');
+select tests.authenticate_as(:'customer');
+select tests.ic_try(format('select (public.begin_job_payment(%L)).id::text', :'j2')) as p2b \gset
+select tests.clear_auth();
+select ok(tests.ic_queued(:'p2') and :'p2b' = 'error: An earlier payment on this job is still open. Try again in a moment.'
+          and (select status = 'unfunded' from public.payments where id = :'p2'),
+  '1c: the expired row is queued, unfunded, and no fresh row is made');
+select tests.ic_event('evt_ic_pc2_' || :'p2', 'payment_intent.canceled', jsonb_build_object(
+  'id', (select provider_ref from public.payments where id = :'p2'), 'metadata', jsonb_build_object('payment_id', :'p2')));
 
--- c. The sweeper (expire_unfunded_payments).
+-- c. The sweeper (expire_unfunded_payments) leaves a row with an intent (S1): queued all the same, and
+-- voided by the proven cancel, as the drain records it.
 select tests.ic_hire('IC sweeper') as j3 \gset
 select tests.ic_checkout(:'j3') as p3 \gset
 update public.payments set funding_due_at = now() - interval '1 minute' where id = :'p3';
 select count(*) from public.expire_unfunded_payments();
-select ok(tests.ic_queued(:'p3'), '1d: a row the sweeper voided is queued');
+select ok(tests.ic_queued(:'p3'), '1d: a row the sweeper leaves (it has an intent) is queued');
+select tests.ic_event('evt_ic_pc3_' || :'p3', 'payment_intent.canceled', jsonb_build_object(
+  'id', (select provider_ref from public.payments where id = :'p3'), 'metadata', jsonb_build_object('payment_id', :'p3')));
 
 -- d. The provider said the intent was canceled (payment_intent.canceled): the cancel is answered
 -- as already canceled (a 4xx) and stamped; queued like any other void.

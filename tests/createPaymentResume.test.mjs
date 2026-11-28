@@ -1,15 +1,16 @@
 // Pack 1, A2: create-payment resumes the intent the ledger row already names, and never creates a
 // second one. The intent's idempotency key (brazos-intent-<payment id>) lasts about 24 hours at the
 // provider; a POST after that minted a new intent the ledger never named, and the app was handed
-// its secret. Deno cannot run here, so the handler's own body is executed under node: its two
-// imports are swapped for stubs, its types stripped (edgeServiceAuth.test.mjs's way), Deno.serve
-// hands over the handler, and a fake fetch answers the database and the provider and records every
-// call. Test values only; none is shaped like a real key.
+// its secret. Deno cannot run here, so the handler's own body is executed under node: its three
+// imports are swapped for stubs (the drain's intentReading is the real one), its types stripped
+// (edgeServiceAuth.test.mjs's way), Deno.serve hands over the handler, and a fake fetch answers the
+// database and the provider and records every call. Test values only; none is shaped like a real key.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
+import { intentReading } from '../supabase/functions/process-settlements/classify.mjs';
 
 const root = join(import.meta.dirname, '..');
 const read = (path) => readFileSync(join(root, path), 'utf8').replace(/\r\n/g, '\n');
@@ -17,6 +18,7 @@ const FILE = 'supabase/functions/create-payment/index.ts';
 const AUTH_IMPORT =
   /^import \{ notConfigured, PUBLISHABLE_KEY, SECRET_KEY, serviceHeaders, verifiedUser \} from '\.\.\/_shared\/serviceAuth\.ts';$/m;
 const LIMIT_IMPORT = /^import \{ refuseUnadmitted \} from '\.\.\/_shared\/rateLimit\.ts';$/m;
+const READING_IMPORT = /^import \{ intentReading \} from '\.\.\/process-settlements\/classify\.mjs';$/m;
 
 const source = read(FILE);
 globalThis.__cpStubs = {
@@ -27,11 +29,13 @@ globalThis.__cpStubs = {
   verifiedUser: async () => ({ id: 'user-1' }),
   // active_account_rule: an active account within its limit (tests/edgeAdmission.test.mjs runs the refusals).
   refuseUnadmitted: async () => null,
+  intentReading,
 };
 const js = stripTypeScriptTypes(
   source
     .replace(AUTH_IMPORT, 'const { notConfigured, PUBLISHABLE_KEY, SECRET_KEY, serviceHeaders, verifiedUser } = globalThis.__cpStubs;')
-    .replace(LIMIT_IMPORT, 'const { refuseUnadmitted } = globalThis.__cpStubs;'),
+    .replace(LIMIT_IMPORT, 'const { refuseUnadmitted } = globalThis.__cpStubs;')
+    .replace(READING_IMPORT, 'const { intentReading } = globalThis.__cpStubs;'),
   { mode: 'strip' }
 );
 
@@ -47,7 +51,7 @@ const PAYMENT = { id: 'pay-1', charge_amount_cents: 5375, provider_ref: null };
  * One call to the handler against a fake world. `stored` is the intent the provider holds under the
  * row's provider_ref (or a function answering its GET). Returns the response, its body and every call.
  */
-async function run({ payment = PAYMENT, body = { jobId: 'job-1' }, stored, tipRows, earlier, answer } = {}) {
+async function run({ payment = PAYMENT, body = { jobId: 'job-1' }, stored, rows, earlier, cancel, appliedTo = 'pay-0', live = 'unfunded', answer } = {}) {
   const calls = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
@@ -62,8 +66,15 @@ async function run({ payment = PAYMENT, body = { jobId: 'job-1' }, stored, tipRo
     if (at === `${ENV.SUPABASE_URL}/rest/v1/rpc/begin_tip_payment`) return Response.json(payment);
     if (at === `${ENV.SUPABASE_URL}/rest/v1/rpc/get_payment_customer`) return Response.json('cus_test');
     if (at === `${ENV.SUPABASE_URL}/rest/v1/rpc/attach_provider_ref`) return Response.json(null);
-    // SM-03 (c): the caller's unfunded tip row, read before begin_tip_payment (unset: an unexpected answer).
-    if (tipRows && at.startsWith(`${ENV.SUPABASE_URL}/rest/v1/payments?`)) return typeof tipRows === 'function' ? tipRows() : Response.json(tipRows);
+    // S1 (R2): the row read back after the attach (its status; unset: still unfunded).
+    if (at.startsWith(`${ENV.SUPABASE_URL}/rest/v1/payments?`) && at.endsWith('&select=status')) return typeof live === 'function' ? live() : Response.json([{ status: live }]);
+    // S1: the earlier row the database would not replace, read with the service headers (unset: an unexpected answer).
+    if (rows && at.startsWith(`${ENV.SUPABASE_URL}/rest/v1/payments?`)) return typeof rows === 'function' ? rows() : Response.json(rows);
+    // S1: the webhook's two doors and the final stamp, each answering yes unless the test says otherwise.
+    if (at === `${ENV.SUPABASE_URL}/rest/v1/payment_events`) return new Response(null, { status: 201 });
+    if (at === `${ENV.SUPABASE_URL}/rest/v1/rpc/apply_payment_event`) return Response.json({ ok: true, payment_id: appliedTo });
+    if (at === `${ENV.SUPABASE_URL}/rest/v1/rpc/record_intent_cancel`) return Response.json(true);
+    if (cancel && at === `${STRIPE}/v1/payment_intents/pi_earlier/cancel`) return cancel();
     if (earlier && at === `${STRIPE}/v1/payment_intents/pi_earlier` && method === 'GET') return typeof earlier === 'function' ? earlier() : Response.json({ id: 'pi_earlier', status: earlier });
     if (at === `${STRIPE}/v1/ephemeral_keys`) return Response.json({ secret: 'ek_test' });
     if (at === `${STRIPE}/v1/payment_intents` && method === 'POST') {
@@ -106,9 +117,10 @@ const attaches = (calls) => calls.filter((c) => c.url.endsWith('/rest/v1/rpc/att
 const reads = (calls, id) => calls.filter((c) => c.url === `${STRIPE}/v1/payment_intents/${id}` && c.method === 'GET');
 const ephemerals = (calls) => calls.filter((c) => c.url === `${STRIPE}/v1/ephemeral_keys`);
 
-test('0 · the harness: both imports are where the stubs expect them, and the handler was served', () => {
+test('0 · the harness: the three imports are where the stubs expect them, and the handler was served', () => {
   assert.match(source, AUTH_IMPORT);
   assert.match(source, LIMIT_IMPORT);
+  assert.match(source, READING_IMPORT);
   assert.equal(typeof handler, 'function');
 });
 
@@ -177,10 +189,10 @@ test('A2 · Confirm with a saved card mints no ephemeral key (only the sheet use
 // Pinned as it is. A terminal branch in the saved-card path's shape ({ paymentId, confirmed }) would
 // be refused by the app's validateCheckoutResponse with "Nothing was charged", a wrong sentence for a
 // succeeded intent, so none is built: open.
-// P-1 took the settled states out of this pin (the tests below); the challenged and cancelled stay open.
-test('A2 (pinned, open) · a stored intent that needs the bank, or was cancelled: the sheet path hands back its secret as it is', async () => {
+// P-1 took the settled states out of this pin (the tests below), S1 the cancelled one (test e); the challenged stays open.
+test('A2 (pinned, open) · a stored intent that needs the bank: the sheet path hands back its secret as it is', async () => {
   const payment = { ...PAYMENT, provider_ref: 'pi_stored' };
-  for (const status of ['requires_action', 'canceled']) {
+  for (const status of ['requires_action']) {
     const r = await run({ payment, stored: { id: 'pi_stored', client_secret: 'pi_stored_secret', status } });
     assert.equal(r.status, 200, `${status}: 200`);
     assert.deepEqual(r.json, { paymentId: 'pay-1', customerId: 'cus_test', clientSecret: 'pi_stored_secret', ephemeralKeySecret: 'ek_test' },
@@ -239,7 +251,7 @@ test('P-1 (control) · sheet path, a stored intent still payable: the opt-in is 
 test('P-1, SM-03 (a) · a TIP resume whose stored intent is settled: { paymentId, confirmed: true }, and no write reaches the provider', async () => {
   const payment = { ...PAYMENT, provider_ref: 'pi_stored' };
   for (const status of SETTLED) {
-    const r = await run({ payment, body: { jobId: 'job-1', tipAmountCents: 500 }, tipRows: [], stored: { id: 'pi_stored', client_secret: 'pi_stored_secret', status } });
+    const r = await run({ payment, body: { jobId: 'job-1', tipAmountCents: 500 }, stored: { id: 'pi_stored', client_secret: 'pi_stored_secret', status } });
     assert.equal(r.status, 200, `${status}: 200`);
     assert.ok(r.calls.some((c) => c.url.endsWith('/rest/v1/rpc/begin_tip_payment')), `${status}: the tip row`);
     assert.deepEqual(r.json, { paymentId: 'pay-1', confirmed: true }, `${status}: confirmed`);
@@ -248,103 +260,175 @@ test('P-1, SM-03 (a) · a TIP resume whose stored intent is settled: { paymentId
   }
 });
 
-const tipReads = (calls) => calls.filter((c) => c.url.startsWith(`${ENV.SUPABASE_URL}/rest/v1/payments?`));
-const tipBegins = (calls) => calls.filter((c) => c.url.endsWith('/rest/v1/rpc/begin_tip_payment'));
+// ---------------------------------------------------------------- S1: Stripe's answer before a new charge
+// begin_job_payment and begin_tip_payment no longer void a row whose intent may still take money
+// (20261128020000_stripe_truth_first.sql): they refuse with hint earlier_payment_open and that row's id. The
+// function then asks the provider the drain's way (cancel, then read when the cancel proves nothing),
+// records only what intentReading proves through the webhook's two doors, and begins once more. Anything
+// else refuses: an unreadable answer is never "nothing settled" (Codex P1-03, P1-05 = P8-01).
+const EARLIER_OPEN = {
+  code: 'P0001',
+  message: 'An earlier payment on this job is still open. Try again in a moment.',
+  details: 'pay-0',
+  hint: 'earlier_payment_open',
+};
+const UNFUNDED_EARLIER = [{ provider_ref: 'pi_earlier', status: 'unfunded' }];
 const TIP_BODY = { jobId: 'job-1', tipAmountCents: 900 };
-const EARLIER = [{ id: 'pay-0', provider_ref: 'pi_earlier' }];
-
-test('SM-03 (c) · another amount while the earlier tip\'s intent is settled: that row confirmed, no begin_tip_payment, no write anywhere', async () => {
-  for (const status of SETTLED) {
-    const r = await run({ body: TIP_BODY, tipRows: EARLIER, earlier: status });
-    assert.equal(r.status, 200, `${status}: 200`);
-    assert.deepEqual(r.json, { paymentId: 'pay-0', confirmed: true }, `${status}: the earlier row's id`);
-    assert.equal(tipBegins(r.calls).length, 0, `${status}: begin_tip_payment is not called (nothing voided)`);
-    assert.equal(stripePosts(r.calls).length, 0, `${status}: no POST to the provider`);
-    assert.deepEqual(r.calls.map((c) => c.method), ['GET', 'GET'], `${status}: two reads, nothing else`);
-    const read = new URL(tipReads(r.calls)[0].url);
-    assert.equal(read.searchParams.get('payer_id'), 'eq.user-1', 'the verified caller, never the body');
-    assert.equal(read.searchParams.get('job_id'), 'eq.job-1');
-    assert.equal(read.searchParams.get('kind'), 'eq.tip');
-    assert.equal(read.searchParams.get('status'), 'eq.unfunded');
-    assert.equal(read.searchParams.get('order'), 'created_at.desc');
-    assert.equal(read.searchParams.get('limit'), '1');
-    assert.equal(tipReads(r.calls)[0].headers.Authorization, undefined, 'read with the service headers, never the caller\'s token');
-  }
-});
-
-test('SM-03 (c) (control) · the earlier intent is not settled: today\'s path exactly (begin_tip_payment, a new intent, the sheet)', async () => {
-  const r = await run({ body: TIP_BODY, tipRows: EARLIER, earlier: 'requires_payment_method' });
-  assert.equal(tipReads(r.calls).length, 1, 'the earlier row was read');
-  assert.equal(tipBegins(r.calls).length, 1, 'begin_tip_payment decides');
-  assert.deepEqual(r.json, { paymentId: 'pay-1', customerId: 'cus_test', clientSecret: 'pi_new_secret', ephemeralKeySecret: 'ek_test' });
-});
-
-test('SM-03 (c) (control) · the pre-read answers no row or no stored intent: today\'s path exactly, no new refusal', async () => {
-  const answers = [
-    () => Response.json({ not: 'a list' }),
-    () => Response.json([]),
-    () => Response.json([{ id: 'pay-0', provider_ref: null }]),
-  ];
-  for (const [index, tipRows] of answers.entries()) {
-    const r = await run({ body: TIP_BODY, tipRows });
-    assert.equal(tipReads(r.calls).length, 1, `${index}: the read was tried`);
-    assert.equal(tipBegins(r.calls).length, 1, `${index}: begin_tip_payment decides`);
-    assert.equal(r.status, 200, `${index}: 200`);
-    assert.deepEqual(r.json, { paymentId: 'pay-1', customerId: 'cus_test', clientSecret: 'pi_new_secret', ephemeralKeySecret: 'ek_test' }, `${index}`);
-  }
-  // A job payment never reads a tip row.
-  assert.equal(tipReads((await run({ body: { jobId: 'job-1' }, tipRows: EARLIER, earlier: 'succeeded' })).calls).length, 0);
-});
-
-// SM-03 (c), unknown state: a pre-read that fails for a moment refuses with an existing answer; begin_tip_payment
-// would void a row whose intent may already be settled, and the sheet would charge a second time.
+const intentAnswer = (status, received, id = 'pi_earlier') => () =>
+  Response.json({ object: 'payment_intent', id, status, amount: 5375, amount_received: received, currency: 'usd', client_secret: `${id}_secret` });
 const fails = (status) => () => Response.json({ error: { type: 'api_error' } }, { status });
 const throws = () => { throw new TypeError('fetch failed'); };
-const stopped = (r, label) => {
-  assert.equal(tipBegins(r.calls).length, 0, `${label}: begin_tip_payment is not called`);
-  assert.equal(creates(r.calls).length, 0, `${label}: no intent is created`);
+/** begin_* refuses its first call (the earlier row), then answers `then`; `always` refuses every call. */
+const refuses = (rpc, { always = false, then = PAYMENT } = {}) => {
+  let n = 0;
+  return (c) => {
+    if (!c.url.endsWith(`/rest/v1/rpc/${rpc}`)) return undefined;
+    n += 1;
+    return always || n === 1 ? Response.json(EARLIER_OPEN, { status: 400 }) : Response.json(then);
+  };
 };
+const begins = (calls, rpc) => calls.filter((c) => c.url.endsWith(`/rest/v1/rpc/${rpc}`));
+const facts = (calls) => calls.filter((c) => c.url === `${ENV.SUPABASE_URL}/rest/v1/payment_events`).map((c) => JSON.parse(c.body));
+const stamps = (calls) => calls.filter((c) => c.url.endsWith('/rest/v1/rpc/record_intent_cancel')).map((c) => JSON.parse(c.body));
+const trail = (calls) => calls.map((c) => `${c.method} ${c.url.replace(ENV.SUPABASE_URL, 'db').replace(STRIPE, 'stripe')}`);
+const SHEET_NEW = { paymentId: 'pay-1', customerId: 'cus_test', clientSecret: 'pi_new_secret', ephemeralKeySecret: 'ek_test' };
 
-test('SM-03 (c) T1 · the tip row read answers 503, 429 or throws: 500 with the begin call\'s own answer, nothing begun', async () => {
-  for (const [label, tipRows, line] of [['503', fails(503), '503'], ['429', fails(429), '429'], ['thrown', throws, 'threw']]) {
-    const r = await run({ body: TIP_BODY, tipRows });
-    assert.equal(r.status, 500, `${label}: 500`);
-    assert.deepEqual(r.json, { error: 'Could not start this payment.', ambiguous: false }, `${label}`);
-    stopped(r, label);
-    assert.deepEqual(r.errors, [`create-payment: tip pre-read payments ${line}`], `${label}: one log line, place and status`);
-  }
+for (const [kind, rpc, body] of [['job', 'begin_job_payment', { jobId: 'job-1' }], ['tip', 'begin_tip_payment', TIP_BODY]]) {
+  test(`S1 a (${kind}) · the earlier row's intent is cancelled at the provider first, the fact recorded, then a new row and the sheet`, async () => {
+    const r = await run({ body, answer: refuses(rpc), rows: UNFUNDED_EARLIER, cancel: intentAnswer('canceled', 0) });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json, SHEET_NEW, 'the new row\'s sheet');
+    assert.deepEqual(trail(r.calls), [
+      `POST db/rest/v1/rpc/${rpc}`,
+      'GET db/rest/v1/payments?id=eq.pay-0&payer_id=eq.user-1&select=provider_ref,status',
+      'POST stripe/v1/payment_intents/pi_earlier/cancel',
+      'POST db/rest/v1/payment_events',
+      'POST db/rest/v1/rpc/apply_payment_event',
+      'POST db/rest/v1/rpc/record_intent_cancel',
+      `POST db/rest/v1/rpc/${rpc}`,
+      'POST db/rest/v1/rpc/get_payment_customer',
+      'POST stripe/v1/payment_intents',
+      'POST db/rest/v1/rpc/attach_provider_ref',
+      'GET db/rest/v1/payments?id=eq.pay-1&select=status',
+      'POST stripe/v1/ephemeral_keys',
+    ], 'Stripe first, then the fact, the stamp, and only then a new row');
+    assert.equal(r.calls[1].headers.Authorization, undefined, 'the row is read with the service headers, never the caller\'s token');
+    assert.equal(new URLSearchParams(r.calls[2].body).get('cancellation_reason'), 'abandoned', 'the drain\'s own reason');
+    const [fact] = facts(r.calls);
+    assert.equal(fact.id, 'process-settlements:reread:pi_earlier:canceled:0', 'the drain\'s fact id: one fact for both writers');
+    assert.equal(fact.type, 'payment_intent.canceled');
+    assert.equal(fact.payload.data.object.id, 'pi_earlier');
+    assert.deepEqual(JSON.parse(r.calls[4].body), { p_event_id: fact.id }, 'applied through apply_payment_event');
+    assert.deepEqual(stamps(r.calls), [{ p_payment_id: 'pay-0', p_final: true }]);
+  });
+
+  test(`S1 b (${kind}) · the earlier unfunded row's intent already succeeded: the fact is recorded and that row is the answer`, async () => {
+    const r = await run({
+      body, answer: refuses(rpc), rows: UNFUNDED_EARLIER,
+      cancel: () => Response.json({ error: { type: 'invalid_request_error', code: 'payment_intent_unexpected_state' } }, { status: 400 }),
+      earlier: intentAnswer('succeeded', 5375),
+    });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json, { paymentId: 'pay-0', confirmed: true }, 'the earlier row\'s id, the saved-card path\'s answer');
+    assert.equal(begins(r.calls, rpc).length, 1, 'no second begin');
+    assert.deepEqual(facts(r.calls).map((f) => `${f.type} ${f.id}`), ['payment_intent.succeeded process-settlements:reread:pi_earlier:succeeded:5375']);
+    assert.equal(facts(r.calls)[0].payload.data.object.amount_received, 5375, 'the amount read back rides the fact');
+    assert.equal(stamps(r.calls).length, 0, 'a success is no cancel');
+    assert.equal(creates(r.calls).length, 0, 'no new intent');
+    assert.equal(ephemerals(r.calls).length, 0, 'no ephemeral key');
+  });
+
+  test(`S1 b2 (${kind}) · a VOIDED earlier row whose intent succeeded: its refund is queued by the fact, then the new row`, async () => {
+    const r = await run({
+      body, answer: refuses(rpc), rows: [{ provider_ref: 'pi_earlier', status: 'voided' }],
+      cancel: () => Response.json({ error: { code: 'payment_intent_unexpected_state' } }, { status: 400 }),
+      earlier: intentAnswer('succeeded', 5375),
+    });
+    assert.deepEqual(r.json, SHEET_NEW);
+    assert.equal(begins(r.calls, rpc).length, 2);
+    assert.deepEqual(facts(r.calls).map((f) => f.type), ['payment_intent.succeeded']);
+  });
+
+  test(`S1 c (${kind}) · an answer that proves nothing: 502, nothing recorded, nothing begun again, no intent`, async () => {
+    const cases = [
+      ['cancel 503, read 503', { cancel: fails(503), earlier: fails(503) }],
+      ['cancel 429, read 429', { cancel: fails(429), earlier: fails(429) }],
+      ['read 404', { earlier: fails(404) }],
+      ['read 403', { earlier: fails(403) }],
+      ['read 401', { earlier: fails(401) }],
+      ['read 400', { earlier: fails(400) }],
+      ['a cut 200', { earlier: () => new Response('{"object":"payment_int', { status: 200 }) }],
+      ['another intent', { earlier: intentAnswer('canceled', 0, 'pi_other') }],
+      ['processing', { earlier: intentAnswer('processing', 0) }],
+      ['open', { earlier: intentAnswer('requires_payment_method', 0) }],
+      ['canceled with money received', { earlier: intentAnswer('canceled', 100) }],
+      ['the row read is refused (403)', { rows: fails(403) }],
+      ['the row read finds nothing', { rows: [] }],
+      ['the fact is not applied', { cancel: intentAnswer('canceled', 0), apply: () => Response.json({ ok: false, payment_id: null }) }],
+      ['the fact is not stored', { cancel: intentAnswer('canceled', 0), store: () => new Response('down', { status: 500 }) }],
+      ['the stamp fails', { cancel: intentAnswer('canceled', 0), stamp: () => new Response('down', { status: 500 }) }],
+    ];
+    for (const [why, given] of cases) {
+      const refused = refuses(rpc);
+      const answer = (c) => {
+        if (given.apply && c.url.endsWith('/rpc/apply_payment_event')) return given.apply();
+        if (given.store && c.url.endsWith('/rest/v1/payment_events')) return given.store();
+        if (given.stamp && c.url.endsWith('/rpc/record_intent_cancel')) return given.stamp();
+        return refused(c);
+      };
+      const r = await run({ body, answer, rows: given.rows ?? UNFUNDED_EARLIER, cancel: given.cancel, earlier: given.earlier });
+      assert.equal(r.status, 502, `${why}: 502`);
+      assert.deepEqual(r.json, { error: 'The payment provider is unavailable right now.', ambiguous: false }, `${why}: the existing sentence; nothing was charged`);
+      assert.equal(begins(r.calls, rpc).length, 1, `${why}: never begun again`);
+      assert.equal(creates(r.calls).length, 0, `${why}: no new intent`);
+      if (!given.apply && !given.store && !given.stamp) assert.equal(facts(r.calls).length, 0, `${why}: nothing recorded`);
+    }
+  });
+
+  test(`S1 c2 (${kind}) · the cancel or the read throws: 500, never begun again; a refusal on the second round: 502, no third begin`, async () => {
+    const thrown = await run({ body, answer: refuses(rpc), rows: UNFUNDED_EARLIER, cancel: throws });
+    assert.equal(thrown.status, 500);
+    assert.deepEqual(thrown.json, { error: 'Could not start this payment.', ambiguous: false });
+    assert.equal(begins(thrown.calls, rpc).length, 1);
+    const twice = await run({ body, answer: refuses(rpc, { always: true }), rows: UNFUNDED_EARLIER, cancel: intentAnswer('canceled', 0) });
+    assert.equal(twice.status, 502);
+    assert.deepEqual(twice.json, { error: 'The payment provider is unavailable right now.', ambiguous: false });
+    assert.equal(begins(twice.calls, rpc).length, 2, 'one more round at most');
+    assert.equal(creates(twice.calls).length, 0);
+  });
+}
+
+test('S1 d (tip) · the earlier tip row is read by its id and the verified caller only, never by the body', async () => {
+  const r = await run({ body: { ...TIP_BODY, payerId: 'someone-else' }, answer: refuses('begin_tip_payment'), rows: UNFUNDED_EARLIER, cancel: intentAnswer('canceled', 0) });
+  const read = new URL(r.calls[1].url);
+  assert.equal(read.searchParams.get('id'), 'eq.pay-0', 'the row the database named');
+  assert.equal(read.searchParams.get('payer_id'), 'eq.user-1', 'the verified caller');
 });
 
-test('SM-03 (c) T2 · a row is found and its intent read answers 503 or 429: line 364\'s 502, nothing begun', async () => {
-  for (const status of [503, 429]) {
-    const r = await run({ body: TIP_BODY, tipRows: EARLIER, earlier: fails(status) });
-    assert.equal(r.status, 502, `${status}: 502`);
-    assert.deepEqual(r.json, { error: 'The payment provider is unavailable right now.', ambiguous: false }, `${status}`);
-    stopped(r, status);
-    assert.deepEqual(r.errors, [`create-payment: tip pre-read intent ${status}`]);
-  }
+test('S1 e (P1-12) · a resumed row whose intent the provider cancelled: the fact is recorded and a new row gets the sheet, never the dead secret', async () => {
+  const payment = { ...PAYMENT, provider_ref: 'pi_stored' };
+  const fresh = { id: 'pay-2', charge_amount_cents: 5375, provider_ref: null };
+  let n = 0;
+  const answer = (c) => (c.url.endsWith('/rest/v1/rpc/begin_job_payment') ? Response.json(n++ === 0 ? payment : fresh) : undefined);
+  const r = await run({
+    payment, answer, appliedTo: 'pay-1',
+    rows: [{ provider_ref: 'pi_stored', status: 'unfunded' }],
+    stored: intentAnswer('canceled', 0, 'pi_stored'),
+  });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { paymentId: 'pay-2', customerId: 'cus_test', clientSecret: 'pi_new_secret', ephemeralKeySecret: 'ek_test' });
+  assert.deepEqual(facts(r.calls).map((f) => `${f.type} ${f.id}`), ['payment_intent.canceled process-settlements:reread:pi_stored:canceled:0']);
+  assert.deepEqual(stamps(r.calls), [{ p_payment_id: 'pay-1', p_final: true }]);
+  assert.equal(begins(r.calls, 'begin_job_payment').length, 2);
+  assert.equal(creates(r.calls)[0].headers['Idempotency-Key'], 'brazos-intent-pay-2', 'the new row\'s own intent');
 });
 
-test('SM-03 (c) T3 · a row is found and its intent read throws: line 364\'s 502, nothing begun', async () => {
-  const r = await run({ body: TIP_BODY, tipRows: EARLIER, earlier: throws });
+test('S1 e2 (P1-12) · a resumed cancelled intent that cannot be ended: 502, never the dead secret', async () => {
+  const payment = { ...PAYMENT, provider_ref: 'pi_stored' };
+  const r = await run({ payment, rows: fails(503), stored: intentAnswer('canceled', 0, 'pi_stored') });
   assert.equal(r.status, 502);
   assert.deepEqual(r.json, { error: 'The payment provider is unavailable right now.', ambiguous: false });
-  stopped(r, 'thrown');
-  assert.deepEqual(r.errors, ['create-payment: tip pre-read intent threw']);
-});
-
-test('SM-03 (c) C1 · the tip row read is refused for good (400, 401, 403, 404): today\'s path, begin_tip_payment decides', async () => {
-  for (const status of [400, 401, 403, 404]) {
-    const r = await run({ body: TIP_BODY, tipRows: fails(status) });
-    assert.equal(tipBegins(r.calls).length, 1, `${status}: begin_tip_payment decides`);
-    assert.equal(r.status, 200, `${status}: 200`);
-  }
-});
-
-test('SM-03 (c) C2 · a row is found and its intent read answers 404: today\'s path, begin_tip_payment decides', async () => {
-  const r = await run({ body: TIP_BODY, tipRows: EARLIER, earlier: fails(404) });
-  assert.equal(tipBegins(r.calls).length, 1, 'begin_tip_payment decides');
-  assert.equal(r.status, 200);
+  assert.equal(ephemerals(r.calls).length, 0);
 });
 
 // ---------------------------------------------------------------- SM-04: a refusal before any charge says so
@@ -383,4 +467,34 @@ test('SM-04 (controls) · a 4xx gets no field; at the confirm call nothing chang
   const failed = await run({ body: SAVED, answer: (c) => (c.url.endsWith('/confirm') ? Response.json({ error: { type: 'api_error' } }, { status: 500 }) : undefined) });
   assert.equal(failed.status, 502);
   assert.deepEqual(failed.json, { error: UNAVAILABLE, ambiguous: true });
+});
+
+test('S1 f (P1-10) · a confirm answered 2xx that is neither a success nor a decline (a cut body, an odd status): unknown, never "failed"', async () => {
+  for (const [why, reply] of [
+    ['a cut 200', () => new Response('{"status":"succ', { status: 200 })],
+    ['an unfamiliar status', () => Response.json({ status: 'requires_confirmation' })],
+  ]) {
+    const r = await run({ body: SAVED, answer: (c) => (c.url.endsWith('/confirm') ? reply() : undefined) });
+    assert.equal(r.status, 502, `${why}: 502`);
+    assert.deepEqual(r.json, { error: UNAVAILABLE, ambiguous: true }, `${why}: the app watches the ledger instead of offering another card`);
+    assert.equal(r.calls.filter((c) => c.url.endsWith('/rpc/enqueue_payment_declined')).length, 0, `${why}: no declined push`);
+  }
+});
+
+test('S1 g (R2) · the row was voided while its new intent was being made (another phone replaced it): no secret, no confirm, 502', async () => {
+  for (const [why, live] of [
+    ['voided meanwhile', 'voided'],
+    ['the read-back is refused', () => new Response('down', { status: 503 })],
+    ['the read-back finds nothing', () => Response.json([])],
+  ]) {
+    for (const body of [{ jobId: 'job-1' }, SAVED, { jobId: 'job-1', tipAmountCents: 900 }]) {
+      const r = await run({ body, live });
+      const label = `${why}, ${body.useSavedCard ? 'saved card' : body.tipAmountCents ? 'tip' : 'sheet'}`;
+      assert.equal(r.status, 502, `${label}: 502`);
+      assert.deepEqual(r.json, { error: UNAVAILABLE, ambiguous: false }, `${label}: nothing was charged`);
+      assert.equal(attaches(r.calls).length, 1, `${label}: attached (the drain cancels it: intents_to_cancel offers the voided row)`);
+      assert.equal(ephemerals(r.calls).length, 0, `${label}: no ephemeral key, so no sheet`);
+      assert.equal(r.calls.filter((c) => c.url.endsWith('/confirm')).length, 0, `${label}: never confirmed`);
+    }
+  }
 });
