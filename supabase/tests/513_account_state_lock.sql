@@ -10,6 +10,7 @@
 --      ban, the deletion and the repair pass, and one account lock only in each of them.
 --   §4 a deleted account is no longer active, also when it was suspended first.
 --   §6 accepting again: a cancelled job says so (no "hired" answer); a hire that stands answers as before.
+--   §7 a direct offer takes the worker's account lock as well, before it reads the worker.
 --   §5 (last) a guarded reader still answers in a read-only transaction (the shared lock is no write).
 --
 -- One session proves the locks are TAKEN, in which ORDER, and that each read is made again after them
@@ -18,13 +19,13 @@
 --
 -- THE CAST: Ada (admin); Lia, Pia, Ron, Uma (one guarded call each) and Eve (an exempt call only);
 -- Bart (suspended, then deleted), Bea (suspended), Dee (deleted), Ola (active, for §5); Cia and Wyn
--- (a customer and a worker, §6). Everything rolls back.
+-- (a customer and a worker, §6); Cyd and Wren (§7). Everything rolls back.
 \set tests_included 1
 \ir _helpers.sql
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(12);
+select plan(15);
 
 -- The account lock rows this backend holds for one account: the modes, in order (471's reader).
 create function pg_temp.account_locks(p_id uuid) returns text language sql as $$
@@ -60,6 +61,8 @@ select tests.create_user('s3.dee@brazos.test',  'Dee Deleted') as dee  \gset
 select tests.create_user('s3.ola@brazos.test',  'Ola Active')  as ola  \gset
 select tests.create_user('s3.cia@brazos.test',  'Cia Client')  as cia  \gset
 select tests.create_user('s3.wyn@brazos.test',  'Wyn Worker')  as wyn  \gset
+select tests.create_user('s3.cyd@brazos.test',  'Cyd Client')  as cyd  \gset
+select tests.create_user('s3.wren@brazos.test', 'Wren Worker') as wren \gset
 update public.profiles set is_admin = true where id = :'ada';
 
 -- ---------------------------------------------------------------------------
@@ -215,6 +218,32 @@ select ok(
           < position('return v_offer.job_id;' in s)
      from (select prosrc as s from pg_proc where oid = 'public.accept_offer(uuid)'::regprocedure) x),
   '6e: the cancelled check sits under the job and offer locks, before the accepted-offer shortcut'
+);
+
+-- ---------------------------------------------------------------------------
+-- 7. A direct offer takes the worker's account lock too, before it reads the worker.
+-- ---------------------------------------------------------------------------
+select is(row(pg_temp.account_locks(:'cyd'), pg_temp.account_locks(:'wren')), row(null::text, null::text),
+  '7a: before the offer, no account lock is held for Cyd or Wren');
+select tests.authenticate_as(:'cyd');
+select public.create_offer(p_amount_cents := 4000, p_worker_id := :'wren', p_title := 'S3 direct offer',
+  p_description := 'direct probe, rolled back', p_category := 'other', p_location := 'Probe Area') as dof \gset
+select tests.clear_auth();
+select is(row(pg_temp.account_locks(:'cyd'), pg_temp.account_locks(:'wren')), row('ShareLock'::text, 'ShareLock'::text),
+  '7b: a direct offer holds the customer''s account lock (the guard) and the worker''s, shared, until the transaction ends');
+select ok(
+  (select position('raise exception ''Send either a bid on a job or an offer to a worker, not both'';' in s) > 0
+      and position('perform public.lock_account(p_worker_id, true);' in s)
+          > position('raise exception ''Send either a bid on a job or an offer to a worker, not both'';' in s)
+      and position('perform public.lock_account(p_worker_id, true);' in s) < position('for share' in s)
+      and position('perform public.lock_account(p_worker_id, true);' in s) < position('for update' in s)
+      and position('perform public.lock_account(p_worker_id, true);' in s)
+          < position('if not exists (select 1 from public.profiles p where p.id = p_worker_id) then' in s)
+      and position('perform public.lock_account(p_worker_id, true);' in s)
+          < position('if not public.job_request_parties_ok(v_actor, p_worker_id) then' in s)
+     from (select prosrc as s from pg_proc
+            where oid = 'public.create_offer(integer,uuid,text,uuid,text,text,text,text,jsonb,jsonb,double precision,double precision,uuid)'::regprocedure) x),
+  '7c: the worker''s account lock comes after the argument checks, before any row lock and before the worker is read'
 );
 
 -- ---------------------------------------------------------------------------

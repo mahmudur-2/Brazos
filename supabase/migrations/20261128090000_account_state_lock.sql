@@ -15,7 +15,8 @@
 -- THE LOCK ORDER (every function; 513 section 3 enforces the first two lines on the catalog):
 --   1. the caller's account lock, shared: the guard, the first statement;
 --   2. other accounts' locks, shared, before any row lock (accept_offer and counter_offer: both
---      parties, the lower id first; set_payment_customer: the account it writes for);
+--      parties, the lower id first; create_offer: the worker of a direct offer; set_payment_customer:
+--      the account it writes for);
 --      exclusive only in ban_user() (the target, after its caller's step 1), delete_my_account()
 --      (itself, first; exempt from the guard) and repair_suspended_jobs() (migration time only); none
 --      of them asks for another account lock after its exclusive one;
@@ -40,6 +41,11 @@
 --    locks, before the accepted-offer shortcut, an accepted offer on a cancelled job is refused with
 --    'This job was cancelled, so this offer can no longer be accepted.' (a worker who retries from a
 --    stale screen is no longer told he is hired). A hire that stands still answers with its job.
+-- 4. create_offer(...), restated from 20261116400500_active_account_rule.sql: a direct offer takes the
+--    worker's account lock, shared, after its argument checks and before it reads the worker or locks
+--    any row, so an offer and a ban or a deletion of the worker take turns: the offer then reads
+--    the worker afresh, or the ban settles the offer. A bid needs no new lock: it reads the job for
+--    share, which the ban of its customer locks for update.
 --
 -- Additive under scripts/staging-scan.sh: no DROP, no top-level UPDATE or DELETE, no DO block.
 
@@ -262,5 +268,234 @@ revoke all on function public.accept_offer(uuid) from public, anon, authenticate
 grant execute on function public.accept_offer(uuid) to authenticated;
 
 -- (no comment on public.accept_offer(uuid))
+
+-- 4. create_offer(): a direct offer takes the worker's account lock too.
+CREATE OR REPLACE FUNCTION public.create_offer(p_amount_cents integer, p_job_id uuid DEFAULT NULL::uuid, p_message text DEFAULT NULL::text, p_worker_id uuid DEFAULT NULL::uuid, p_title text DEFAULT NULL::text, p_description text DEFAULT NULL::text, p_category text DEFAULT NULL::text, p_location text DEFAULT NULL::text, p_photos jsonb DEFAULT '[]'::jsonb, p_videos jsonb DEFAULT '[]'::jsonb, p_lat double precision DEFAULT NULL::double precision, p_lng double precision DEFAULT NULL::double precision, p_thread_job_id uuid DEFAULT NULL::uuid)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_actor uuid := auth.uid();
+  v_job public.jobs;
+  v_customer uuid;
+  v_worker uuid;
+  v_type public.offer_type;
+  v_target_job uuid;
+  v_awaiting uuid;
+  v_offer_id uuid := gen_random_uuid();
+  v_thread uuid;
+  v_direct uuid;
+  v_stale public.job_offers;
+begin
+  perform public.require_active_caller();
+  if v_actor is null or not public.is_active_user() then
+    raise exception 'Active authentication required';
+  end if;
+  if p_amount_cents is null or p_amount_cents <= 0 then
+    raise exception 'Enter an amount greater than zero';
+  end if;
+  if p_job_id is not null and p_worker_id is not null then
+    raise exception 'Send either a bid on a job or an offer to a worker, not both';
+  end if;
+  if length(coalesce(p_message, '')) > 500 then
+    raise exception 'Message is too long';
+  end if;
+  -- >>> post_window: a direct offer makes a new job (its draft), so it waits while posting is paused.
+  if p_job_id is null and public.posting_paused() then
+    raise exception 'Posting is paused right now. Please try again shortly.';
+  end if;
+  -- <<< post_window
+
+  -- S3: a direct offer's worker: the account lock, shared, before the worker is read and before any
+  -- row lock (the caller's own was taken by the guard). A ban or a deletion of the worker holds it
+  -- exclusive: this offer waits for it and then reads the worker afresh ('This offer cannot be sent'),
+  -- or the ban or the deletion waits for this offer and then settles it.
+  if p_worker_id is not null then
+    perform public.lock_account(p_worker_id, true);
+  end if;
+
+  if p_job_id is not null then
+    ---------------------------------------------------------------- marketplace
+    select * into v_job from public.jobs where id = p_job_id for share;
+    if not found
+       or v_job.status <> 'open'
+       or v_job.visibility <> 'open_market' then
+      raise exception 'Job is not open';
+    end if;
+    if v_job.client_id = v_actor then
+      raise exception 'A client cannot bid on their own job';
+    end if;
+    if public.is_blocked_between(v_actor, v_job.client_id) then
+      raise exception 'Bid is not allowed';
+    end if;
+    -- B11: the bidder is the worker of the offer; a worker who cannot be paid cannot bid.
+    if not public.worker_payouts_ready(v_actor) then
+      raise exception 'Finish payout set-up before you send an offer. Open Profile, then Earnings & payouts.';
+    end if;
+
+    -- Phase 50: a lapsed previous chain must not block the re-bid the
+    -- one-active-chain rule promises. Flip it before the unique index sees
+    -- the new root.
+    for v_stale in
+      select * from public.job_offers o
+      where o.job_id = p_job_id and o.worker_id = v_actor
+        and o.status = 'pending'
+        and o.expires_at is not null and o.expires_at <= now()
+      for update
+    loop
+      perform public.expire_offer_if_stale(v_stale);
+    end loop;
+
+    v_type := 'marketplace_bid';
+    v_target_job := v_job.id;
+    v_customer := v_job.client_id;
+    v_worker := v_actor;
+    v_awaiting := v_job.client_id;
+
+    -- >>> phase61: the chain's thread identity. The pair thread already
+    -- exists (phase52's trigger), so this is a get-or-create lookup, not a
+    -- new thread population. v_thread stays NULL: see the header for why a
+    -- marketplace chain must NOT bind to a job thread.
+    v_direct := public.ensure_direct_thread(v_customer, v_worker);
+    -- <<< phase61
+
+  else
+    -------------------------------------------------------------- direct offer
+    if p_worker_id is null then
+      raise exception 'Choose a worker to send this offer to';
+    end if;
+    if p_worker_id = v_actor then
+      raise exception 'You cannot send an offer to yourself';
+    end if;
+    if not exists (select 1 from public.profiles p where p.id = p_worker_id) then
+      raise exception 'That person is no longer available';
+    end if;
+    if not public.job_request_parties_ok(v_actor, p_worker_id) then
+      raise exception 'This offer cannot be sent';
+    end if;
+    if length(btrim(coalesce(p_title, ''))) not between 1 and 80 then
+      raise exception 'Title must be between 1 and 80 characters';
+    end if;
+    if length(btrim(coalesce(p_description, ''))) > 500 then
+      raise exception 'Description must be 500 characters or fewer';
+    end if;
+    if p_category is null then
+      raise exception 'Choose a category';
+    end if;
+    if jsonb_typeof(coalesce(p_photos, '[]'::jsonb)) <> 'array'
+       or jsonb_array_length(coalesce(p_photos, '[]'::jsonb)) > 5 then
+      raise exception 'Photos must be an array with at most 5 entries';
+    end if;
+    if exists (
+      select 1 from jsonb_array_elements(coalesce(p_photos, '[]'::jsonb)) as photo(value)
+      where jsonb_typeof(photo.value) <> 'string' or length(photo.value #>> '{}') > 2048
+    ) then
+      raise exception 'Each photo must be a valid URL or storage reference';
+    end if;
+    if jsonb_typeof(coalesce(p_videos, '[]'::jsonb)) <> 'array'
+       or jsonb_array_length(coalesce(p_videos, '[]'::jsonb)) > 2 then
+      raise exception 'Videos must be an array with at most 2 entries';
+    end if;
+    if exists (
+      select 1 from jsonb_array_elements(coalesce(p_videos, '[]'::jsonb)) as video(value)
+      where jsonb_typeof(video.value) <> 'string' or length(video.value #>> '{}') > 2048
+    ) then
+      raise exception 'Each video must be a valid URL or storage reference';
+    end if;
+    if (p_lat is null) <> (p_lng is null)
+       or (p_lat is not null and (p_lat not between -90 and 90 or p_lng not between -180 and 180)) then
+      raise exception 'Coordinates are invalid';
+    end if;
+
+    -- Phase 50: same lapsed-chain sweep for the per-pair direct cap.
+    for v_stale in
+      select * from public.job_offers o
+      where o.customer_id = v_actor and o.worker_id = p_worker_id
+        and o.offer_type = 'direct_offer'
+        and o.status = 'pending'
+        and o.expires_at is not null and o.expires_at <= now()
+      for update
+    loop
+      perform public.expire_offer_if_stale(v_stale);
+    end loop;
+
+    v_type := 'direct_offer';
+    v_customer := v_actor;
+    v_worker := p_worker_id;
+    v_awaiting := p_worker_id;
+
+    v_target_job := gen_random_uuid();
+    insert into public.jobs (
+      id, client_id, title, description, category, location,
+      budget_cents, status, visibility, photos, videos
+    )
+    values (
+      v_target_job, v_actor, btrim(p_title), coalesce(btrim(p_description), ''),
+      p_category::public.job_category, p_location,
+      p_amount_cents, 'draft'::public.job_status, 'direct'::public.job_visibility,
+      coalesce(p_photos, '[]'::jsonb), coalesce(p_videos, '[]'::jsonb)
+    );
+
+    if p_lat is not null then
+      insert into public.job_locations (job_id, lat, lng)
+      values (v_target_job, p_lat, p_lng);
+    end if;
+
+    if p_thread_job_id is not null then
+      select j.id into v_thread
+      from public.jobs j
+      where j.id = p_thread_job_id
+        and j.client_id = v_actor
+        and j.assigned_worker_id = p_worker_id;
+    end if;
+    if v_thread is null then
+      select j.id into v_thread
+      from public.jobs j
+      where j.client_id = v_actor
+        and j.assigned_worker_id = p_worker_id
+        and j.status = 'completed'
+      order by j.created_at desc
+      limit 1;
+    end if;
+    if v_thread is null then
+      v_direct := public.ensure_direct_thread(v_actor, p_worker_id);
+    end if;
+  end if;
+
+  insert into public.job_offers (
+    id, job_id, offer_type, parent_offer_id, root_offer_id,
+    customer_id, worker_id, author_id, awaiting_id,
+    amount_cents, message, status
+  )
+  values (
+    v_offer_id, v_target_job, v_type, null, v_offer_id,
+    v_customer, v_worker, v_actor, v_awaiting,
+    p_amount_cents, nullif(btrim(coalesce(p_message, '')), ''), 'pending'
+  );
+
+  -- >>> phase61: was `if v_type = 'direct_offer' then` — the root message is
+  -- what gives a chain its thread identity, and both kinds need one now.
+  -- Exactly one of v_thread / v_direct is set on either path, which is what
+  -- the messages_one_thread XOR constraint (phase36:87-98) requires.
+  insert into public.messages (
+    job_id, direct_thread_id, sender_id, content,
+    job_offer_id, request_event, request_amount_cents
+  )
+  values (v_thread, v_direct, v_actor, '', v_offer_id, 'created', p_amount_cents);
+  -- <<< phase61
+
+  return v_offer_id;
+exception
+  when unique_violation then
+    raise exception 'You already have a live offer open here. Settle it before sending another.';
+end;
+$function$;
+
+revoke all on function public.create_offer(integer,uuid,text,uuid,text,text,text,text,jsonb,jsonb,double precision,double precision,uuid) from public, anon, authenticated, service_role;
+grant execute on function public.create_offer(integer,uuid,text,uuid,text,text,text,text,jsonb,jsonb,double precision,double precision,uuid) to authenticated;
+
+-- (no comment on public.create_offer(integer,uuid,text,uuid,text,text,text,text,jsonb,jsonb,double precision,double precision,uuid))
 
 commit;

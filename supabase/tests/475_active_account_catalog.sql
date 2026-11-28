@@ -387,6 +387,8 @@ insert into access_pins values
   ('public.active_guard_problem(oid)',                                      '6175984aa9ba32e8b34fdad4d948d3f1'),
   -- S3 (account_state_lock): accepting again after the job was cancelled says so.
   ('public.accept_offer(uuid)',                                             '1d5f4a26ba4bcc651bdcea90861f0ae6'),
+  -- S3 (account_state_lock): a direct offer takes the worker's account lock too.
+  ('public.create_offer(integer,uuid,text,uuid,text,text,text,text,jsonb,jsonb,double precision,double precision,uuid)', 'e5c28c315a2ff2bf4a513ee0788a9695'),
   ('public.counter_offer(uuid,integer)',                                    'bc49e2216f04e02a7faf2dae2a48cb9f'),
   -- S1 (stripe_truth_first) restates the two begin functions, pinned here from that file on (S1b re-set both).
   ('public.begin_job_payment(uuid)',                                        'ebbfef5f06f609db3a0058c56fdabc2c'),
@@ -428,8 +430,8 @@ $f$;
 
 select is(
   (select count(*) || ' pinned; broken: ' || coalesce(pg_temp.access_pins_broken(), 'none') from access_pins),
-  '46 pinned; broken: none',
-  '6a: A8-06: each of the 46 functions the access lane writes on purpose (the fingerprint helper included; O1''s eight, the code map O1 restates, S5''s admin_decide_line and S3''s banned read) has the definition (body, settings, shape) it was reviewed with'
+  '47 pinned; broken: none',
+  '6a: A8-06: each of the 47 functions the access lane writes on purpose (the fingerprint helper included; O1''s eight, the code map O1 restates, S5''s admin_decide_line, S3''s banned read and S3''s create_offer) has the definition (body, settings, shape) it was reviewed with'
 );
 
 -- The red control: one setting added to begin_tip_payment, its body untouched, is named.
