@@ -49,7 +49,7 @@ local build; functions deployed; the Stripe test webhook updated in place and a 
 reached it; the timers answered with HTTP 200). Run 44251665034 (0 to apply) made the owner's account
 the admin: "Admin account: done", PRODUCTION: PASS. So
 production has all 102 migration files, pack 1 and this run, and the new button workflow has run for
-real. The sign-in row says one test sign-in number works until 2026-11-25. Test money: Stripe sandbox "Brazos production" (`acct_1UbCNU3EJxHAJMVZ`). Phone sign-in
+real. The sign-in row says one test sign-in number works until 2026-11-25 (date passed, no result recorded; checked 2026-11-27). Test money: Stripe sandbox "Brazos production" (`acct_1UbCNU3EJxHAJMVZ`). Phone sign-in
 through Twilio Verify; email sign-in off. GitHub environment "Production": the reviewer is the owner's
 account, branch `mainexpo`, 8 secrets plus `PRODUCTION_ADMIN_USER_ID` (set 2026-11-18).
 
@@ -81,10 +81,10 @@ run: no update before a green phone run on the same commit.
 2. **The look:** the owner saw build 10 and is not satisfied. Next look work: pictures first.
 3. **Build 11:** the old look, no Needs Attention screen (its pushes arrive).
 4. **Before the public date (2027-01-01, owner kept it):** one store build by the owner, after item 2.
-5. **Before real money** (it needs the owner's LLC and live Stripe keys): the Codex audit of
-   `git diff 77f63b4..HEAD`;
-   clear the stored Stripe test ids; the first money items of `docs/BACKLOG.md` (a tip that one person
-   starts on two phones; a first payment that settles late).
+5. **Before real money** (it needs the owner's LLC and live Stripe keys): the repairs from the Codex
+   audit of 2026-11-28 (10 of 15 packets of `77f63b4..HEAD` read; verdict: not safe for real money;
+   private record: `%USERPROFILE%\runs\production-36h\codex-audit\REPORT.md`); clear the stored Stripe
+   test ids.
 6. **Receipts:** a phone user gets no email. It needs a small feature (a person adds an email), a
    domain (the owner has none yet) and his `RESEND_API_KEY` and `RECEIPT_FROM`.
 7. **Steps only the owner does** (a chat refuses them): identity or bank values on Stripe's page;
@@ -130,9 +130,7 @@ run: no update before a green phone run on the same commit.
 - Helpers (owner's rules; project memory `brazos-helper-spawn-rules`): Opus builders, Sonnet readers, a
   named model and effort, the full Karpathy Guide in each brief, plan first for architecture, money and
   security. Critics: Codex `gpt-6-astra` at xhigh for money, access, deletion, keys and the Production
-  button and `gpt-6.1-sol` for the rest (owner, 2026-11-16). In the run that ended 2026-11-18 Codex had
-  no usage, so the critics were the Gemini CLI and an independent Opus reader that gets the raw diff.
-
+  button and `gpt-6.1-sol` for the rest (owner, 2026-11-16).
 ## Revert
 
 - One change: `git revert <hash>` (list: `git log --oneline 4d2eb32..`). An applied migration is undone
