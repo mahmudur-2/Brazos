@@ -15,8 +15,8 @@
 -- THE LOCK ORDER (every function; 513 section 3 enforces the first two lines on the catalog):
 --   1. the caller's account lock, shared: the guard, the first statement;
 --   2. other accounts' locks, shared, before any row lock (accept_offer and counter_offer: both
---      parties, the lower id first; create_offer: the worker of a direct offer; set_payment_customer:
---      the account it writes for);
+--      parties, the lower id first; create_offer: the worker of a direct offer; set_payment_customer
+--      and set_payment_account: the account they write for);
 --      exclusive only in ban_user() (the target, after its caller's step 1), delete_my_account()
 --      (itself, first; exempt from the guard) and repair_suspended_jobs() (migration time only); none
 --      of them asks for another account lock after its exclusive one;
@@ -51,6 +51,11 @@
 --    worker are voided, so a tip sheet opened before the ban cannot pay a suspended worker: a row with
 --    an intent goes to intents_to_cancel, and a charge that lands anyway is refunded in full
 --    (funded_after_void, 20261128030000). A tip already held keeps its way (a ban never claws back).
+-- 6. set_payment_account(uuid,text), restated from 20260915000000_connect_onboarding.sql (service role,
+--    connect-onboarding): the account lock, shared, then a suspended or deleted account is refused
+--    ('set_payment_account: the account is not active'; the person sees connect-onboarding's own
+--    'Could not start payout setup.'), so a payout set-up admitted just before a ban or a deletion
+--    saves no payout account after it.
 --
 -- Additive under scripts/staging-scan.sh: no DROP, no top-level UPDATE or DELETE, no DO block.
 
@@ -611,5 +616,49 @@ grant execute on function public.ban_user(uuid,uuid) to authenticated;
 
 comment on function public.ban_user(uuid,uuid) is
   'Admin only (an ACTIVE admin, current_user_is_admin(); A3); never an admin account, the caller''s own included (S4-10). ban_switch (S4-01): takes the account lock (lock_account, exclusive; A8-02), locks the account''s jobs, then (S5, P2-02) refuses a target the caller has a hired or started job with (''You have an unfinished job with this person, so you cannot suspend them. Cancel your job with them first.''; nothing changes), then (A8-01, Terms section 12) cancels every unfinished one through cancel_job_core() in its account_suspended mode, the account as actor: its open, hired or started jobs as customer and its hired or started jobs as worker are always cancelled, cancelled_at stamped, cancelled_by and cancel_reason null; a checkout never finished is voided as cancel_job() voids it, an undirected held payment is refunded in full (refund_reason account_suspended) except on its started job as customer, where the held row is left undirected for the operator (A11 review 2), and a payment that already has a direction keeps it (a ban never claws money back); the other party gets one jobs notice. Then its other pending offers are settled (settle_offers_of_suspended), then the account is banned (the profiles_ban_record_sign_in_phone trigger records the sign-in phone; B1), the thread on each cancelled job that has another party gets its line, its push tokens are switched off, and the report is actioned. No sign-in ban: auth.users is not touched. S3 (account_state_lock): after the job locks and that refusal, the account''s unpaid tips as a worker (kind tip, status unfunded) are voided (last_error worker suspended before the tip was paid): a row with an intent goes to intents_to_cancel, and a charge that lands anyway is refunded in full (funded_after_void).';
+
+
+-- 6. set_payment_account(): under the account lock, never for a suspended or deleted account.
+create or replace function public.set_payment_account(p_user_id uuid, p_account_id text) returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_effective text;
+begin
+  if p_user_id is null or coalesce(p_account_id, '') = '' then
+    raise exception 'set_payment_account: user id and account id are required';
+  end if;
+
+  -- S3 (account_state_lock): the account lock, shared, before the account is read and before any row
+  -- lock (set_payment_customer's order). A ban or a deletion holds it exclusive: this save waits for it
+  -- and then refuses, or the ban or the deletion waits for this save. A suspended or deleted account
+  -- gets no payout account; connect-onboarding answers its own error. The account the provider made
+  -- for it stays at Stripe, unused.
+  perform public.lock_account(p_user_id, true);
+  if not exists (select 1 from public.profiles p
+                  where p.id = p_user_id and not coalesce(p.banned, false) and p.deleted_at is null) then
+    raise exception 'set_payment_account: the account is not active';
+  end if;
+
+  -- FIRST WRITER WINS, and the winner is what comes back. Two taps on "Set up
+  -- payouts" can both reach the provider before either stores anything (the
+  -- provider idempotency key on the create call makes that the same account
+  -- inside its window, but not beyond it); coalesce keeps the reference that
+  -- is already recorded and returns it, so the caller mints the onboarding
+  -- link for the stored account rather than the one it happened to create.
+  -- Nothing here is monetary and nothing is overwritten.
+  insert into public.payment_accounts as a (user_id, stripe_account_id)
+  values (p_user_id, p_account_id)
+  on conflict (user_id) do update
+     set stripe_account_id = coalesce(a.stripe_account_id, excluded.stripe_account_id),
+         updated_at = now()
+  returning a.stripe_account_id into v_effective;
+
+  return v_effective;
+end;
+$$;
+revoke all on function public.set_payment_account(uuid, text) from public, anon, authenticated;
+grant execute on function public.set_payment_account(uuid, text) to service_role;
+comment on function public.set_payment_account(uuid, text) is
+  'service_role only (R5b connect-onboarding): stores this user''s provider account id once and returns the EFFECTIVE one. An id already recorded is never overwritten, so a race between two onboarding taps converges on a single account rather than orphaning one. S3 (account_state_lock): it takes the account lock (lock_account, shared) before it reads the account, and refuses a suspended or deleted account (''set_payment_account: the account is not active''), writing nothing.';
 
 commit;

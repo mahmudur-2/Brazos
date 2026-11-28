@@ -12,6 +12,7 @@
 --   §6 accepting again: a cancelled job says so (no "hired" answer); a hire that stands answers as before.
 --   §7 a direct offer takes the worker's account lock as well, before it reads the worker.
 --   §8 a ban voids the unpaid tips waiting for the suspended worker.
+--   §9 the payout account is saved under the account lock, never for a suspended or deleted account.
 --   §5 (last) a guarded reader still answers in a read-only transaction (the shared lock is no write).
 --
 -- One session proves the locks are TAKEN, in which ORDER, and that each read is made again after them
@@ -21,14 +22,15 @@
 -- THE CAST: Ada (admin); Lia, Pia, Ron, Uma (one guarded call each) and Eve (an exempt call only);
 -- Bart (suspended, then deleted), Bea (suspended), Dee (deleted), Ola (active, for §5); Cia and Wyn
 -- (a customer and a worker, §6); Cyd and Wren (§7);
--- Cole (a customer), Tess (a worker he tipped, then suspended) and Tad (another worker, §8). Everything
+-- Cole (a customer), Tess (a worker he tipped, then suspended) and Tad (another worker, §8);
+-- Sam, Sib (suspended) and Sly (deleted), whose payout accounts the service role saves (§9). Everything
 -- rolls back.
 \set tests_included 1
 \ir _helpers.sql
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(18);
+select plan(23);
 
 -- The account lock rows this backend holds for one account: the modes, in order (471's reader).
 create function pg_temp.account_locks(p_id uuid) returns text language sql as $$
@@ -69,6 +71,9 @@ select tests.create_user('s3.wren@brazos.test', 'Wren Worker') as wren \gset
 select tests.create_user('s3.cole@brazos.test', 'Cole Client') as cole \gset
 select tests.create_user('s3.tess@brazos.test', 'Tess Tipped') as tess \gset
 select tests.create_user('s3.tad@brazos.test',  'Tad Active')  as tad  \gset
+select tests.create_user('s3.sam@brazos.test',  'Sam Saver')   as sam  \gset
+select tests.create_user('s3.sib@brazos.test',  'Sib Banned')  as sib  \gset
+select tests.create_user('s3.sly@brazos.test',  'Sly Gone')    as sly  \gset
 update public.profiles set is_admin = true where id = :'ada';
 
 -- ---------------------------------------------------------------------------
@@ -298,6 +303,31 @@ select is(
     where p.kind = 'job_payment' and j.id in (:'tj1', :'tj2', :'tj3')),
   'S3 tip held completed released, S3 tip intent completed released, S3 tip no intent completed released',
   '8c: the done jobs and their released payments are as they were (a ban never claws money back)'
+);
+
+-- ---------------------------------------------------------------------------
+-- 9. The payout account (the service role's save, connect-onboarding): under the account lock, and
+--    never for a suspended or a deleted account. The runner stands in for the service role.
+-- ---------------------------------------------------------------------------
+select tests.set_payouts(u, 'none') from unnest(array[:'sam', :'sib', :'sly']::uuid[]) u;
+select tests.authenticate_as(:'ada');
+select public.ban_user(:'sib');
+select tests.authenticate_as(:'sly');
+select public.delete_my_account();
+select tests.clear_auth();
+select is(pg_temp.account_locks(:'sam'), null, '9a: before the save, no account lock is held for Sam');
+select is(public.set_payment_account(:'sam', 'acct_s3_sam'), 'acct_s3_sam', '9b: control: an active account''s payout account is saved');
+select is(pg_temp.account_locks(:'sam'), 'ShareLock', '9c: the save holds the account''s lock, shared');
+select is(
+  pg_temp.err_of(format($$ select public.set_payment_account(%L, 'acct_s3_sib') $$, :'sib')) || ' / '
+  || pg_temp.err_of(format($$ select public.set_payment_account(%L, 'acct_s3_sly') $$, :'sly')),
+  'P0001 | set_payment_account: the account is not active |  / P0001 | set_payment_account: the account is not active | ',
+  '9d: a suspended and a deleted account get no payout account (connect-onboarding answers its own error)'
+);
+select is(
+  (select count(*) from public.payment_accounts where user_id in (:'sib', :'sly')),
+  0::bigint,
+  '9e: the refusals wrote nothing'
 );
 
 -- ---------------------------------------------------------------------------

@@ -403,6 +403,9 @@ insert into access_pins values
   ('public.claim_account_cleanups(integer)',                                '76f58df726d807acd166347dd192beb6'),
   ('public.record_account_cleanup(uuid,boolean,text)',                      'eda2a3015024502da357ba5e77b1170c'),
   ('public.set_payment_customer(uuid,text)',                                '016debb8b327dbd955633cb2695c635a'),
+  -- S3 (account_state_lock): the payout account's save, under the account lock, never for a suspended
+  -- or deleted account.
+  ('public.set_payment_account(uuid,text)',                                 'd10ccfd64fca4db0c2839774ec0c3695'),
   -- O1 (job_work_starts, admin_attention): the recorder, the list, the decision and the notice timer.
   ('public.record_job_work_start()',                                        'f0f18115bbad15b8592396b962d8038c'),
   ('public.admin_attention_lines()',                                        '0056ed15b5338e5ba70bd48978030b5e'),
@@ -431,8 +434,8 @@ $f$;
 
 select is(
   (select count(*) || ' pinned; broken: ' || coalesce(pg_temp.access_pins_broken(), 'none') from access_pins),
-  '47 pinned; broken: none',
-  '6a: A8-06: each of the 47 functions the access lane writes on purpose (the fingerprint helper included; O1''s eight, the code map O1 restates, S5''s admin_decide_line, S3''s banned read and S3''s create_offer) has the definition (body, settings, shape) it was reviewed with'
+  '48 pinned; broken: none',
+  '6a: A8-06: each of the 48 functions the access lane writes on purpose (the fingerprint helper included; O1''s eight, the code map O1 restates, S5''s admin_decide_line, and S3''s banned read, create_offer and set_payment_account) has the definition (body, settings, shape) it was reviewed with'
 );
 
 -- The red control: one setting added to begin_tip_payment, its body untouched, is named.

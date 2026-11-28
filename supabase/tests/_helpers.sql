@@ -64,7 +64,13 @@ begin
     delete from public.payment_accounts where user_id = p_user;
     return;
   end if;
-  perform public.set_payment_account(p_user, 'acct_test_' || replace(p_user::text, '-', ''));
+  -- S3 (account_state_lock): set_payment_account's own row write, not the function, which now takes
+  -- the account lock: a fixture must not hold an account lock the test then reads (471, 513).
+  insert into public.payment_accounts as a (user_id, stripe_account_id)
+  values (p_user, 'acct_test_' || replace(p_user::text, '-', ''))
+  on conflict (user_id) do update
+     set stripe_account_id = coalesce(a.stripe_account_id, excluded.stripe_account_id),
+         updated_at = now();
   perform public.set_payouts_status(p_user, p_status);
 end
 $$;
