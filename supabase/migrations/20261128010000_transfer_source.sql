@@ -34,6 +34,11 @@
 --       row stays as it was, and event_failed lists it for the owner. A transfer id already recorded
 --       for this payment (the drain's own write-back, also one sent before this file without a
 --       source) applies as before.
+-- 4. payment_for_party, replaced from 20261115000700_intent_cancel.sql with one line more (S2b,
+--    Gemini claim 3): it empties charge_ref, so no party RPC returns the charge id. S2b's changes to
+--    apply_payment_event (Gemini claims 1, 7, 10) are in 20261128030000's body, the one in force.
+-- S2b (Gemini claim 8): lock_timeout 5s, so the ALTER of payments never waits in the lock queue
+-- in front of the app's own reads and writes; on a timeout the file fails whole and is run again.
 --
 -- WHAT THIS DOES NOT DO. A card dispute lost, or a refund made, after the transfer still costs the
 -- platform: Stripe debits disputes from the platform (docs.stripe.com/connect/disputes) and a refund
@@ -44,6 +49,7 @@
 -- tests/settlementRun.test.mjs, tests/moneySafety.test.mjs and tests/intentCancel.test.mjs (S2).
 
 begin;
+set local lock_timeout = '5s';
 
 -- ---------------------------------------------------------------------------
 -- 1. The charge that paid the row.
@@ -339,5 +345,46 @@ revoke all on function public.apply_payment_event(text) from public, anon, authe
 grant execute on function public.apply_payment_event(text) to service_role;
 comment on function public.apply_payment_event(text) is
   'service_role only: applies one stored provider event to its payments row, idempotently. R5b (E-6): a payment_intent.succeeded on a voided or failed row queues a full refund (refund_reason funded_after_void). B1: a payment_intent.succeeded on an unfunded tip holds it and queues the whole tip for transfer when amount_received equals charge_amount_cents. 20261112010200: received_cents, refunded_cents and chargeback_cents record the provider''s facts; a job payment charged a different amount stays held with last_error; transfers are recorded once in payment_transfers (payment_record_transfer / payment_record_reversal); a card dispute clears its block only when won or when an inquiry closes (warning_closed), lost refunds the row, any other closing status keeps the block for a person; payment_intent.payment_failed changes nothing. 20261115000600: every rule reads only this event and durable rows, never another event''s payload; an intent, charge, dispute or refund event finds its row by the intent id (provider_ref), a transfer event by metadata.payment_id (R7-A1); the refund status follows the greatest refunded total and refunded stays refunded; payment_disputes keeps one row per dispute id (created adds it once, closed records its status, the last delivered wins, but lost stays lost) and the money stays blocked while any dispute of the payment is neither won nor warning_closed; refund.failed records the failed refund once per refund id in payment_refund_failures, raises refund_failed_at for a new one, keeps the failed refund in refund_ref when none was recorded, only for the app''s own refund of the current attempt: that attempt began and the refund carries this payment''s metadata.payment_id (R5-A3, R6-A1), and changes no status and no refunded total; charge.refunded never writes refund_ref (R5-A3). 20261128010000 (S2): payment_intent.succeeded records charge_ref (the intent''s latest_charge) once; a transfer.created whose id is not recorded yet raises unless it went to the payee''s payout account, from charge_ref, for transfer_cents, in usd (each compared when the transfer carries the key), so nothing is credited and event_failed lists it.';
+
+-- ---------------------------------------------------------------------------
+-- 4. payment_for_party, replaced from 20261115000700_intent_cancel.sql. One line more, marked S2b.
+-- ---------------------------------------------------------------------------
+create or replace function public.payment_for_party(p public.payments)
+returns public.payments
+language plpgsql immutable
+set search_path = public, pg_temp
+as $fn$
+declare
+  v public.payments := p;
+begin
+  v.stripe_payment_intent_id := null;
+  v.customer_fee_bps := null;
+  v.worker_fee_bps := null;
+  v.transfer_ref := null;
+  v.refund_ref := null;
+  v.chargeback_ref := null;
+  v.chargeback_at := null;
+  v.last_error := null;
+  v.transfer_reversed_at := null;
+  v.transfer_attempts := null;
+  v.refund_attempts := null;
+  v.received_cents := null;
+  v.refunded_cents := null;
+  v.chargeback_cents := null;
+  v.transfer_sent_attempt := null;
+  v.transfer_sent_at := null;
+  v.transfer_stopped_at := null;
+  v.refund_sent_attempt := null;
+  v.refund_sent_at := null;
+  v.refund_stopped_at := null;
+  v.intent_cancel_at := null;
+  v.intent_cancel_tried_at := null;
+  -- S2b (Gemini claim 3): the charge id is the server's.
+  v.charge_ref := null;
+  return v;
+end $fn$;
+revoke all on function public.payment_for_party(public.payments) from public, anon, authenticated, service_role;
+comment on function public.payment_for_party(public.payments) is
+  'B17, A4: the payments row with the 23 columns a party may not read set to null (S2b: charge_ref, 20261128010000); the 28 the parties read (the 26 of 20261112010800''s column grant, and refund_failed_at and refund_arranged_at, 20261115000600) are untouched. Every payer RPC that returns a payments row returns it through this function. No client grant.';
 
 commit;

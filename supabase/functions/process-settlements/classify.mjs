@@ -294,13 +294,15 @@ const DISPUTE_CLEAR_STATUSES = Object.freeze(['won', 'warning_closed']);
  * it: a dispute open, lost or prevented (one the app may not have recorded yet), an item of another
  * charge or another object, more pages, any 4xx or 5xx, a throw or a timeout. PATHS READ: status,
  * body.object, body.data, body.has_more, and each item's object, charge and status.
+ * S2b: read is true when one whole list was read (clear or a dispute holds it), false when the answer
+ * proves nothing (the drain's run error).
  * @param {string} chargeRef  payments.charge_ref
  * @param {{ status?: unknown, body?: unknown, threw?: unknown }} outcome
- * @returns {{ clear: boolean, answer: string }}
+ * @returns {{ clear: boolean, read: boolean, answer: string }}
  */
 export function disputeListReading(chargeRef, outcome) {
   const { status, body, threw } = isObject(outcome) ? outcome : {};
-  const held = (answer) => ({ clear: false, answer: `disputes ${answer}`.slice(0, 200) });
+  const held = (answer) => ({ clear: false, read: false, answer: `disputes ${answer}`.slice(0, 200) });
   if (typeof chargeRef !== 'string' || chargeRef === '') return held('not read: no charge');
   if (threw !== undefined && threw !== null) return held(`threw: ${describe(threw, 150)}`);
   const http = Number.isInteger(status) ? status : 0;
@@ -310,7 +312,7 @@ export function disputeListReading(chargeRef, outcome) {
   }
   const clear = body.data.every((d) => isObject(d) && d.object === 'dispute' && d.charge === chargeRef
                                        && DISPUTE_CLEAR_STATUSES.includes(d.status));
-  return clear ? { clear: true, answer: `disputes ${http}` } : held(`${http}: a dispute of the charge is not won or closed`);
+  return { clear, read: true, answer: clear ? `disputes ${http}` : `disputes ${http}: a dispute of the charge is not won or closed` };
 }
 
 /**

@@ -180,12 +180,13 @@ const TURN_MS = 300_000;
 
 /**
  * A9-05, the one table: per pass, the calls of its accepted chain, each at its full REQUEST_TIMEOUT_MS.
- * payouts: the account read, record_payout_check. transfers: the read of the charge's disputes (S2),
- * settlement_send_begin, the send, record_settlement_sent. refunds: settlement_send_begin, the send,
- * record_settlement_sent. intents: the cancel, the fact stored, applied, record_intent_cancel.
- * events: the event stored, applied.
+ * payouts: the account read, record_payout_check. transfers: settlement_send_begin, the send,
+ * record_settlement_sent (S2b: the charge's dispute read comes first, outside the chain; the begin
+ * waits for room for the chain; a charge heal, 3 calls, starts only while it fits). refunds:
+ * settlement_send_begin, the send, record_settlement_sent. intents: the cancel, the fact stored,
+ * applied, record_intent_cancel. events: the event stored, applied.
  */
-const CHAIN_CALLS: Record<PassName, number> = { payouts: 2, transfers: 4, refunds: 3, intents: 4, events: 2 };
+const CHAIN_CALLS: Record<PassName, number> = { payouts: 2, transfers: 3, refunds: 3, intents: 4, events: 2 };
 
 // A5 point 10: the event scan's window (one hour of Stripe's event times before the newest listed
 // event), its page size, and its pages a run (300 events at most). The webhook's own bound on applies:
@@ -335,7 +336,9 @@ type TransferRow = {
   payee_id: string;
   transfer_cents: number | null;
   transfer_attempts: number | null;
+  transfer_sent_attempt: number | null;
   charge_ref: string | null;
+  provider_ref: string | null;
 };
 
 type RefundRow = {
@@ -704,7 +707,7 @@ async function runTransfers(run: Run): Promise<Tally> {
   // after the rows (A5-04 i), so it never takes the time of the first row.
   const rows = rowOrder(run.turn, PASS_NAMES.length, await getRows<TransferRow>(
     run,
-    `transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts,charge_ref&limit=${QUEUE_LIMIT}`
+    `transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts,transfer_sent_attempt,charge_ref,provider_ref&limit=${QUEUE_LIMIT}`
   ));
   if (rows.length === 0) {
     counts.blocked += await countBlocked(run, 'transfers_due', 'transfers_ready');
@@ -732,6 +735,7 @@ async function runTransfers(run: Run): Promise<Tally> {
     }
   }
 
+  let disputesUnread = false;
   for (const [index, row] of rows.entries()) {
     // M2-1, A5-04 (i), A9-05: only while the transfer's chain fits; the rest waits for the next tick.
     if (!mayStart(run, 'transfers')) {
@@ -765,18 +769,41 @@ async function runTransfers(run: Run): Promise<Tally> {
       // the owner's list (transfer_not_started).
       if (!row.charge_ref) {
         counts.blocked++;
-        console.error(`process-settlements: payment ${row.id} has no charge recorded (payments.charge_ref), left in the queue`);
+        // S2b (Gemini claims 2, 4): while no attempt of the row has begun, its intent is read and a
+        // proven success recorded with its charge (apply_payment_event fills charge_ref); the next tick
+        // sends it. A begun attempt is never filled: its key with a new source would be refused. The
+        // heal is 3 calls (the read, the fact stored, applied); the chain's check above let it start.
+        if (row.transfer_sent_attempt === attempt || !row.provider_ref) {
+          console.error(`process-settlements: payment ${row.id} has no charge recorded (payments.charge_ref), left in the queue`);
+          continue;
+        }
+        const reading = intentReading(row.provider_ref,
+          await stripeRead(run, `/v1/payment_intents/${encodeURIComponent(row.provider_ref)}`), 'read');
+        if (reading.state === 'succeeded' && reading.event !== null) {
+          await storeAndApply(run, reading.event.id, reading.event.type, null, reading.event.payload, `transfer ${row.id}`);
+        }
+        console.error(`process-settlements: payment ${row.id} has no charge recorded; its intent: ${reading.answer}; left in the queue`);
         continue;
       }
       // S2 (Codex P2-06): Stripe's own disputes of that charge, read before the begin: a dispute the
       // app has not recorded yet holds the transfer, and so does an answer that proves nothing
       // (disputeListReading, classify.mjs). Nothing begun, no key spent; the next tick reads again.
+      // S2b (Gemini claim 4): an answer that proves nothing is the run's error too, once a run.
       const disputes = disputeListReading(row.charge_ref,
         await stripeRead(run, `/v1/disputes?charge=${encodeURIComponent(row.charge_ref)}&limit=100`));
       if (!disputes.clear) {
         counts.blocked++;
         console.error(`process-settlements: payment ${row.id}: ${disputes.answer}, left in the queue`);
+        if (!disputes.read && !disputesUnread) {
+          run.stalled.push(`transfers: Stripe's disputes of a charge could not be read (${disputes.answer})`);
+          disputesUnread = true;
+        }
         continue;
+      }
+      // S2b (Gemini claim 6): the read is outside the accepted chain; the begin waits for room for all of it.
+      if (!mayStart(run, 'transfers')) {
+        run.notStarted.transfers = rows.length - index;
+        break;
       }
 
       // 1. BEGIN. The database checks the row is still ready for THIS attempt

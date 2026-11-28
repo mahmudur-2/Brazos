@@ -163,7 +163,7 @@ test('M2-1 · a pass that throws is the run\'s error, with its message', async (
   const r = await drain((call) => (call.url.startsWith(`${DB}/transfers_ready?`) ? new Response('down', { status: 503 }) : undefined));
   assert.equal(r.json.ok, false);
   assert.deepEqual(reports(r.calls).map((b) => b.p_error),
-    ['transfers: transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts,charge_ref&limit=25 failed: 503 down']);
+    ['transfers: transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts,transfer_sent_attempt,charge_ref,provider_ref&limit=25 failed: 503 down']);
 });
 
 test('A14-F F2 · the account cleanup\'s own failures are the run\'s errors: the report carries them, after the money passes\' own', async () => {
@@ -173,7 +173,7 @@ test('A14-F F2 · the account cleanup\'s own failures are the run\'s errors: the
     const r = await drain((call) => (call.url.startsWith(`${DB}/transfers_ready?`) ? new Response('down', { status: 503 }) : undefined));
     assert.equal(r.json.ok, false);
     assert.deepEqual(reports(r.calls).map((b) => b.p_error),
-      [`transfers: transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts,charge_ref&limit=25 failed: 503 down; ${lines.join('; ')}`]);
+      [`transfers: transfers_ready?select=id,payee_id,transfer_cents,transfer_attempts,transfer_sent_attempt,charge_ref,provider_ref&limit=25 failed: 503 down; ${lines.join('; ')}`]);
     assert.deepEqual(r.json.errors.slice(1), lines);
   } finally {
     cleanupFailures = [];
@@ -269,7 +269,7 @@ test('A5-04 (i), A9-05 · a row starts only while its accepted chain fits before
   assert.match(source, /return performance\.now\(\) \+ calls \* REQUEST_TIMEOUT_MS < run\.requestsEndBy;/);
   assert.match(source, /function mayStart\(run: Run, name: PassName\): boolean \{\n  return fits\(run, CHAIN_CALLS\[name\]\);\n\}/);
   assert.deepEqual([...source.matchAll(/if \(!mayStart\(run, '(\w+)'\)\) \{/g)].map((m) => m[1]),
-    ['payouts', 'transfers', 'refunds', 'intents', 'events'], 'the check stands before the rows of each of the five passes (the scan\'s events), each with its own chain');
+    ['payouts', 'transfers', 'transfers', 'refunds', 'intents', 'events'], 'the check stands before the rows of each of the five passes (the scan\'s events), each with its own chain; S2b: the transfers\' again before the begin, after the dispute read');
   assert.equal((source.match(/if \(!\(await beginPass\(run, /g) ?? []).length, 5, 'each pass begins through beginPass');
 });
 
@@ -481,9 +481,7 @@ test('A5-04 (the critic\'s table), A9-05 · slow but successful database reads, 
   // A9-03 (a): the note's 6 s come first, so turn 0's second pass (transfers) no longer reaches its row.
   // A9-05: the cancels never fit at 6 s a call; the run's error names them in every run (above). On
   // turn 3 the time the cancels could not use goes to the payout read that follows them.
-  // S2: a transfer's chain is four calls now (the read of its charge's disputes first), as long as the
-  // cancels': at 6 s a database call it fits in no run either, and every run names it (above).
-  assert.deepEqual(tried, { payouts: 2, transfers: 0, refunds: 1, intents: 0 }, 'over four runs every queue but the cancels and the transfers was tried');
+  assert.deepEqual(tried, { payouts: 2, transfers: 1, refunds: 1, intents: 0 }, 'over four runs every queue but the cancels was tried');
 });
 
 test('A5-04 (ii) · rowOrder: the rows of a pass start from an offset that moves each time the pass goes first', () => {
@@ -1007,10 +1005,9 @@ const oneTransfer9 = (call) => (call.url.startsWith(`${DB}/transfers_ready?`)
   : call.url.startsWith(`${DB}/payment_accounts?`) ? Response.json([{ user_id: 'u1', stripe_account_id: 'acct_t' }]) : undefined);
 
 test('A9-05 · the one table: each start second is derived from it', () => {
-  // S2: a transfer's chain starts with the read of its charge's disputes.
-  assert.deepEqual(chainTable(), { payouts: 2, transfers: 4, refunds: 3, intents: 4, events: 2 });
+  assert.deepEqual(chainTable(), { payouts: 2, transfers: 3, refunds: 3, intents: 4, events: 2 });
   assert.deepEqual(Object.fromEntries(Object.keys(chainTable()).map((p) => [p, lastStart(p) / 1000])),
-    { payouts: 30, transfers: 10, refunds: 20, intents: 10, events: 30 }, 'the start second of each pass, as reported');
+    { payouts: 30, transfers: 20, refunds: 20, intents: 10, events: 30 }, 'the start second of each pass, as reported');
   const code = source.split('\n').filter((l) => !/^\s*(\/\/|\/\*\*|\*)/.test(l)).join('\n');
   assert.equal((code.match(/CHAIN_CALLS/g) ?? []).length, 3, 'defined once, read by mayStart and by the intent re-read');
   assert.doesNotMatch(source, /TRY_MS|startsBefore/, 'the one line for every pass is gone');
@@ -1161,7 +1158,7 @@ test('S2 · P1-01: the transfer names its charge; a row without one is not sent'
   assert.equal(fields.get('source_transaction'), 'ch_t', 'the transfer is funded from its own charge');
   assert.deepEqual([fields.get('amount'), fields.get('currency'), fields.get('destination'), fields.get('metadata[payment_id]')],
     ['500', 'usd', 'acct_w1', PAY], 'the rest of the request as before');
-  assert.match(source, /`transfers_ready\?select=id,payee_id,transfer_cents,transfer_attempts,charge_ref&limit=\$\{QUEUE_LIMIT\}`/, 'the queue read names the charge');
+  assert.match(source, /`transfers_ready\?select=id,payee_id,transfer_cents,transfer_attempts,transfer_sent_attempt,charge_ref,provider_ref&limit=\$\{QUEUE_LIMIT\}`/, 'the queue read names the charge');
   for (const charge of [null, '']) {
     const held = await drain(chargedTransfer(charge));
     assert.equal(disputeReads(held.calls).length, 0, `charge ${JSON.stringify(charge)}: nothing to read`);
@@ -1199,5 +1196,79 @@ test('S2 · P2-06: a dispute Stripe has and the app has not recorded holds the p
     const order = r.calls.filter((c) => c.url.startsWith(`${STRIPE}/v1/disputes?`) || c.url === `${DB}/rpc/settlement_send_begin` || c.url === `${STRIPE}/v1/transfers`)
       .map((c) => (c.url.includes('/v1/disputes?') ? 'read' : c.url.endsWith('settlement_send_begin') ? 'begin' : 'send'));
     assert.deepEqual(order, ['read', 'begin', 'send'], `${label}: the read comes before the begin`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S2b (Gemini claims 2, 4, 6): a row with no charge recorded heals itself: while no attempt of it has
+// begun, its intent is read and a proven success is recorded with its charge (intentReading keeps
+// latest_charge; apply_payment_event fills charge_ref); the next tick sends it. A row whose attempt
+// began is never filled (the same key with a new parameter would be refused). A dispute read that
+// proves nothing is the run's error. The read is outside the accepted chain: the begin waits for room
+// for the whole chain, so a read that ends late begins nothing.
+// ---------------------------------------------------------------------------
+const unchargedTransfer = (sentAttempt) => (call) => {
+  if (call.url.startsWith(`${DB}/transfers_ready?`)) return Response.json([{ id: PAY, payee_id: W1, transfer_cents: 500, transfer_attempts: 0,
+    transfer_sent_attempt: sentAttempt, charge_ref: null, provider_ref: 'pi_h' }]);
+  if (call.url.startsWith(`${DB}/payment_accounts?`)) return Response.json([{ user_id: W1, stripe_account_id: 'acct_w1' }]);
+  if (call.url === `${STRIPE}/v1/payment_intents/pi_h`) return Response.json({ id: 'pi_h', object: 'payment_intent', status: 'succeeded',
+    amount: 500, amount_received: 500, currency: 'usd', latest_charge: 'ch_h', client_secret: 'secret-for-the-test' });
+  return undefined;
+};
+const intentReads = (calls) => calls.filter((c) => c.url.startsWith(`${STRIPE}/v1/payment_intents/`));
+
+test('S2b · h: a row with no charge and no attempt begun reads its intent and records the charge; nothing is sent this run', async () => {
+  const r = await drain(unchargedTransfer(null));
+  assert.deepEqual(intentReads(r.calls).map((c) => `${c.method} ${c.url}`), [`GET ${STRIPE}/v1/payment_intents/pi_h`], 'its intent is read');
+  const stored = r.calls.filter((c) => c.url === `${DB}/payment_events`).map((c) => JSON.parse(c.body));
+  assert.deepEqual(stored.map((f) => [f.id, f.type, f.payload.data.object.latest_charge]),
+    [['process-settlements:reread:pi_h:succeeded:500', 'payment_intent.succeeded', 'ch_h']], 'the proven success, with its charge');
+  assert.ok(!r.calls.find((c) => c.url === `${DB}/payment_events`).body.includes('secret-for-the-test'), 'never the client secret');
+  assert.deepEqual(r.calls.filter((c) => c.url === `${DB}/rpc/apply_payment_event`).map((c) => JSON.parse(c.body).p_event_id),
+    ['process-settlements:reread:pi_h:succeeded:500'], 'and applied');
+  assert.equal(disputeReads(r.calls).length + begins(r.calls) + sends(r.calls).length, 0, 'no dispute read, no begin, nothing sent');
+  assert.deepEqual(r.json.transfers, { attempted: 0, succeeded: 0, deferred: 0, failed: 0, defects: 0, blocked: 1 });
+  // The director's point: the heal is a chain too; a run past the transfers' last start begins none of it.
+  await withClock(async (state) => {
+    const late = await drain((call) => {
+      if (call.url === `${DB}/rpc/note_ready_rows`) { state.clock = lastStart('transfers'); return Response.json(0); }
+      return unchargedTransfer(null)(call);
+    }, 1);
+    assert.equal(intentReads(late.calls).length, 0, 'a late run reads no intent');
+    assert.equal(late.calls.filter((c) => c.url === `${DB}/payment_events`).length, 0, 'and stores nothing');
+  });
+});
+
+test('S2b · i: a row with no charge whose attempt began is never filled: no read, nothing sent', async () => {
+  const r = await drain(unchargedTransfer(0));
+  assert.equal(intentReads(r.calls).length + disputeReads(r.calls).length + begins(r.calls) + sends(r.calls).length, 0);
+  assert.equal(r.json.transfers.blocked, 1);
+});
+
+test('S2b · j: a dispute read that proves nothing is the run\'s error; an open dispute is not', async () => {
+  const withDisputes = (answer) => (call) => chargedTransfer('ch_t')(call)
+    ?? (call.url.startsWith(`${STRIPE}/v1/disputes?`) ? answer() : undefined);
+  const forbidden = await drain(withDisputes(() => Response.json({ error: { type: 'invalid_request_error', message: 'x' } }, { status: 403 })));
+  assert.equal(reports(forbidden.calls)[0].p_error, 'transfers: Stripe\'s disputes of a charge could not be read (disputes 403)');
+  const open = await drain(withDisputes(() => Response.json({ object: 'list', has_more: false,
+    data: [{ id: 'dp_1', object: 'dispute', charge: 'ch_t', status: 'needs_response' }] })));
+  assert.equal(reports(open.calls)[0].p_error, null, 'an open dispute holds the payout and is no error of the run');
+  assert.equal(sends(open.calls).length + sends(forbidden.calls).length, 0);
+});
+
+test('S2b · k: a transfer may start until its accepted chain fits; a dispute read that ends late begins nothing', async () => {
+  for (const [readEndsAt, sent] of [[25_000, 0], [19_000, 1]]) {
+    await withClock(async (state) => {
+      // turn 1: the transfers go first; the note ends at 15 s, the dispute read at readEndsAt.
+      const r = await drain((call) => {
+        if (call.url === `${DB}/rpc/note_ready_rows`) { state.clock = 15_000; return Response.json(0); }
+        if (call.url.startsWith(`${STRIPE}/v1/disputes?`)) { state.clock = readEndsAt; return Response.json({ object: 'list', data: [], has_more: false }); }
+        return chargedTransfer('ch_t')(call);
+      }, 1);
+      assert.equal(disputeReads(r.calls).length, 1, `read ending at ${readEndsAt}: a row at 15 s starts its read`);
+      assert.equal(begins(r.calls), sent, `read ending at ${readEndsAt}: begin`);
+      assert.equal(sends(r.calls).length, sent, `read ending at ${readEndsAt}: send`);
+      if (!sent) assert.equal(r.json.budget.not_started.transfers, 1, 'counted not started, for the next tick');
+    });
   }
 });

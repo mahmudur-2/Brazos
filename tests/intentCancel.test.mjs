@@ -509,3 +509,12 @@ test('R11-A1 · the drain (controls): no other answer stores an event', async ()
   const threw = await runRefund({ provider: 'throw' });
   assert.equal(writes(threw.calls).includes('payment_events'), false, 'a throw: no event');
 });
+
+// S2b (Gemini claim 11): end to end, the drain's read-back of a succeeded intent stores its charge.
+test('S2b · m: a succeeded intent read back by the intent pass stores its charge (latest_charge) in the fact', async () => {
+  const r = await run([{ id: 'pay-s', provider_ref: 'pi_s' }], {
+    pi_s: { cancel: { status: 400, body: { error: { code: 'payment_intent_unexpected_state' } } },
+            read: { status: 200, body: intent('pi_s', 'succeeded', 5150, { latest_charge: 'ch_s' }) } },
+  });
+  assert.equal(facts(r.calls)[0].payload.data.object.latest_charge, 'ch_s');
+});

@@ -248,7 +248,7 @@ test('13 · the drain (raw text): refunds_due select names refund_attempts, both
   // drain could never act on (20261003000000_settlement_queue_ready.sql) — so blocked rows at the
   // head of a queue cannot hide payable rows behind them; blocked is reported queue-wide.
   assert.match(src, /refunds_ready\?select=id,provider_ref,refund_cents,refund_attempts&/, 'refunds_ready select names refund_attempts');
-  assert.match(src, /transfers_ready\?select=id,payee_id,transfer_cents,transfer_attempts,charge_ref&/, 'transfers_ready select still names transfer_attempts (and, S2, the charge)');
+  assert.match(src, /transfers_ready\?select=id,payee_id,transfer_cents,transfer_attempts,transfer_sent_attempt,charge_ref,provider_ref&/, 'transfers_ready select still names transfer_attempts (and, S2, the charge; S2b, the begun attempt and the intent)');
   assert.doesNotMatch(src, /transfers_due\?select|refunds_due\?select/, 'the drain no longer pages the complete queues');
   // A5-04 (i): the counts are read after the rows (with the run handed down, A5-05) and added.
   assert.equal((src.match(/counts\.blocked \+= await countBlocked\(run, 'transfers_due', 'transfers_ready'\);/g) ?? []).length, 2, 'pass one reports blocked = due − ready (also with no row read)');

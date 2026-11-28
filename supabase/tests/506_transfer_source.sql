@@ -15,7 +15,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(17);
+select plan(29);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated;
@@ -178,6 +178,83 @@ select public.record_settlement_sent(:'p2', 'transfer', 'tr_s2_legacy', (select 
 select is((tests.s2_event('evt_s2_legacy', 'transfer.created', tests.s2_transfer(:'p2', 'tr_s2_legacy', null)) ->> 'ok')
           || '/' || (select count(*) from public.payment_transfers t where t.payment_id = :'p2'),
   'true/1', 'T4k: a transfer the drain recorded applies as before, even with no source (sent before S2)');
+
+-- ---------------------------------------------------------------------------
+-- S2b (Gemini claims 1, 3, 7, 10, 11).
+-- ---------------------------------------------------------------------------
+-- a. A party never reads the charge: the money RPCs return their row through payment_for_party.
+select tests.authenticate_as(:'customer');
+select is((select to_jsonb(r) ->> 'charge_ref' from public.job_payment_state(:'j1') r), null::text,
+  'S2b a1: job_payment_state hides the charge from the customer');
+select is((select to_jsonb(r) ->> 'charge_ref' from public.release_job_payment(:'j1') r), null::text,
+  'S2b a2: release_job_payment hides it too');
+select tests.authenticate_as(:'worker');
+select is((select to_jsonb(r) ->> 'charge_ref' from public.job_payment_state(:'j1') r), null::text,
+  'S2b a3: and job_payment_state hides it from the worker');
+select tests.clear_auth();
+select is((select to_jsonb(public.payment_for_party(p)) ->> 'charge_ref' from public.payments p where p.id = :'p1'), null::text,
+  'S2b a4: payment_for_party empties charge_ref (23 server columns)');
+
+-- b. A reversal of a transfer that is not this payment's parks nothing (claim 7).
+select tests.s2_hire('S2b job three') as j3 \gset
+select tests.s2_begin(:'j3', 'pi_s2_j3') as p3 \gset
+select tests.s2_succeeded('evt_s2_j3_paid', :'p3', 'ch_s2_j3');
+select tests.s2_release(:'j3');
+select is(tests.s2_event('evt_s2_rv_foreign', 'transfer.reversed',
+            tests.s2_transfer(:'p3', 'tr_s2_foreign', 'ch_s2_j3', jsonb_build_object('destination', 'acct_someone_else', 'reversed', true,
+              'amount_reversed', (select transfer_cents from public.payments where id = :'p3')))) ->> 'ok', 'false',
+  'S2b b1: a reversal of another account''s transfer, labelled for this payment, is not applied');
+select is((select (transfer_reversed_at is null)::text || '/' || coalesce(transfer_ref, 'null')
+                  || '/' || (select count(*) from public.payment_transfers t where t.payment_id = :'p3')
+                  || '/' || (select count(*) from public.transfers_due d where d.id = :'p3')
+             from public.payments where id = :'p3'),
+  'true/null/0/1', 'S2b b2: the payment is not parked, records no transfer, and stays in the queue');
+
+-- c. The payment's own transfer reversed before its transfer.created arrives parks as before.
+select is(tests.s2_event('evt_s2_rv_own', 'transfer.reversed',
+            tests.s2_transfer(:'p3', 'tr_s2_own', 'ch_s2_j3', jsonb_build_object('reversed', true,
+              'amount_reversed', (select transfer_cents from public.payments where id = :'p3')))) ->> 'ok', 'true',
+  'S2b c1: the payment''s own transfer, reversed before its transfer.created, applies');
+select tests.s2_event('evt_s2_tc_own', 'transfer.created', tests.s2_transfer(:'p3', 'tr_s2_own', 'ch_s2_j3'));
+select is((select (transfer_reversed_at is not null)::text || '/' || status::text || '/' || coalesce(transfer_ref, 'null')
+             from public.payments where id = :'p3'),
+  'true/held/null', 'S2b c2: it parks the payment, and its late transfer.created does not un-park it');
+
+-- f. A transfer recorded on one payment and labelled for another is not credited (claim 1).
+select is(tests.s2_event('evt_s2_tc_cross', 'transfer.created', tests.s2_transfer(:'p3', 'tr_s2_legacy', null)) ->> 'ok', 'false',
+  'S2b f: another payment''s transfer, labelled for this one, is not credited');
+
+-- d. A latest_charge that is not an id records no charge (claim 10).
+select tests.s2_hire('S2b job four') as j4 \gset
+select tests.s2_begin(:'j4', 'pi_s2_j4') as p4 \gset
+select tests.s2_event('evt_s2_j4_paid', 'payment_intent.succeeded', (
+  select jsonb_build_object('id', p.provider_ref, 'object', 'payment_intent', 'status', 'succeeded',
+                            'amount', p.charge_amount_cents, 'amount_received', p.charge_amount_cents, 'currency', 'usd',
+                            'latest_charge', jsonb_build_object('id', 'ch_s2_j4', 'object', 'charge'))
+    from public.payments p where p.id = :'p4'));
+select is(tests.s2_charge(:'p4'), null::text, 'S2b d: a latest_charge that is not an id records no charge, never its JSON text');
+
+-- g. On a row with no charge, a hand transfer with no source to the payee, for its amount, is credited
+--    (claim 1: left as it is, the correct record of a correct hand payout).
+select tests.s2_release(:'j4');
+select is(tests.s2_event('evt_s2_j4_hand', 'transfer.created', tests.s2_transfer(:'p4', 'tr_s2_j4_hand', null)) ->> 'ok', 'true',
+  'S2b g: a hand payout with no source to the right account, for the right amount, is credited to a row with no charge');
+
+-- e. The drain's heal: a read-back success on a held row with no charge fills the charge and nothing else.
+select tests.s2_hire('S2b job five') as j5 \gset
+select tests.s2_begin(:'j5', 'pi_s2_j5') as p5 \gset
+select tests.s2_succeeded('evt_s2_j5_paid', :'p5', null);
+select tests.s2_release(:'j5');
+select status::text || '/' || held_at::text || '/' || received_cents::text || '/' || coalesce(last_error, 'null')
+       || '/' || release_requested_at::text || '/' || transfer_cents::text || '/' || coalesce(refund_cents::text, 'null') as before5
+  from public.payments where id = :'p5' \gset
+select tests.s2_succeeded('process-settlements:reread:pi_s2_j5:succeeded:'
+                          || (select charge_amount_cents from public.payments where id = :'p5'), :'p5', 'ch_s2_j5');
+select is((select coalesce(tests.s2_charge(:'p5'), 'null') || '|' || status::text || '/' || held_at::text || '/' || received_cents::text
+                  || '/' || coalesce(last_error, 'null') || '/' || release_requested_at::text || '/' || transfer_cents::text
+                  || '/' || coalesce(refund_cents::text, 'null')
+             from public.payments where id = :'p5'),
+  'ch_s2_j5|' || :'before5', 'S2b e: the read-back success fills the charge of a held row and changes nothing else');
 
 select * from finish();
 rollback;

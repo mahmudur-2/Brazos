@@ -361,3 +361,20 @@ test('S2 · disputeListReading: only a whole list whose disputes of this charge 
   assert.equal(disputeListReading('ch_s2', list([dispute('needs_response')])).answer, 'disputes 200: a dispute of the charge is not won or closed');
   assert.ok(disputeListReading('ch_s2', { threw: new Error('x'.repeat(500)) }).answer.length <= 200, 'the words are bounded');
 });
+
+// S2b (Gemini claim 4): read says whether one whole list was read, so the drain can tell an open
+// dispute (the payout waits for the bank) from an answer that proves nothing (the run's error).
+test('S2b · n: disputeListReading says whether one whole list was read', () => {
+  const { disputeListReading } = classify;
+  const list = (data, hasMore = false) => answer(200, { object: 'list', data, has_more: hasMore });
+  for (const [label, outcome, read] of [
+    ['no dispute', list([]), true],
+    ['an open dispute', list([{ id: 'dp_1', object: 'dispute', charge: 'ch_s2', status: 'needs_response' }]), true],
+    ['more pages', list([], true), false],
+    ['not a list', answer(200, { object: 'dispute' }), false],
+    ['a 403', refusal(403, 'x', 'x'), false],
+    ['a 500', answer(500, {}), false],
+    ['a throw', { threw: new Error('network down') }, false],
+  ]) assert.equal(disputeListReading('ch_s2', outcome).read, read, label);
+  assert.equal(disputeListReading('', list([])).read, false, 'no charge, nothing read');
+});
