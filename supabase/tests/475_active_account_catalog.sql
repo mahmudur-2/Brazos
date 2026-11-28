@@ -411,8 +411,9 @@ insert into access_pins values
   ('public.admin_attention_lines()',                                        '0056ed15b5338e5ba70bd48978030b5e'),
   -- S5 (admin_decision_exact) restates the options, the list and the old decision (now refusing), and
   -- adds the decision on the card the admin read; pinned here from that file on. S6
-  -- (start_finish_release) restates the options, the list and the decision (customer_suspended_held).
-  ('public.admin_issue_options(uuid,uuid)',                                 'c347b65101f30be32875f3f08e189d51'),
+  -- (start_finish_release) restates the options, the list and the decision (customer_suspended_held);
+  -- S6b: no worker side when a refund failure is recorded.
+  ('public.admin_issue_options(uuid,uuid)',                                 '07f4212eb36541a85ab4f4df139740bb'),
   ('public.admin_attention()',                                              '3a9fa54fc3aa65ae4a51d50892a6146e'),
   ('public.admin_decide_issue(uuid,text)',                                  '38c2e2131e949fdd3fb8d4e503e64905'),
   ('public.admin_decide_line(uuid,text,text)',                              '5c85a41c1f267b756dabbba6431eb44b'),

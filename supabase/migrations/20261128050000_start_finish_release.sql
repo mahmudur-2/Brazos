@@ -20,7 +20,9 @@
 --   A5. resolve_job_dispute(job, side, note), restated from 20261115000000_transfer_in_flight.sql, and
 --       admin_issue_options(job, admin), restated from 20261128040000_admin_decision_exact.sql: such a
 --       payment is something to resolve, through the completed job's own branch (worker: the normal
---       release; customer: the whole charge refunded). The rest verbatim.
+--       release; customer: the whole charge refunded). The rest verbatim, except S6b (Gemini review):
+--       resolve's no-show worker branch refuses under an open card dispute, as its other worker
+--       branches do; the options offer no worker side when a refund failure is recorded.
 --   A6. admin_attention() and admin_decide_line(job, key, side), restated from
 --       20261128040000_admin_decision_exact.sql: customer_suspended_held is a deciding code. The rest
 --       verbatim.
@@ -452,6 +454,10 @@ begin
   elsif v_job.status = 'cancelled' then
     if v_dispute.id is not null and v_job.cancel_reason = 'customer_no_show' then
       if v_worker_won then
+        -- S6b: as the other worker branches, never while a card dispute is open.
+        if v_payment.chargeback_at is not null then
+          raise exception 'This payment is under review by the card issuer and cannot be released';
+        end if;
         v_fee := public.cancellation_fee_cents(p_job_id, v_payment.amount_cents);
         update public.payments
            set transfer_cents = v_fee, refund_cents = v_charge - v_fee,
@@ -520,6 +526,7 @@ declare
   v_gone       boolean;
   v_pay        integer;
   v_short      boolean := false;
+  v_failed     boolean := false;
 begin
   own := false;
   sides := '{}'::text[];
@@ -611,12 +618,19 @@ begin
     v_worker := false;
     v_short := true;
   end if;
+  -- S6b: a recorded refund failure reserves the whole charge in transfers_due
+  -- (payment_refund_reserved_cents), so the payout queue never sends the worker's payout.
+  if v_worker and exists (select 1 from public.payment_refund_failures f where f.payment_id = v_payment.id) then
+    v_worker := false;
+    v_failed := true;
+  end if;
 
   sides := case when v_customer then array['customer'] else '{}'::text[] end
            || case when v_worker then array['worker'] else '{}'::text[] end;
   note := case
             when v_card then 'The worker cannot be paid while the customer''s bank reviews a card dispute on this payment.'
             when v_refund then 'A refund to the customer was sent or may have been sent, so a decision cannot change it now. Ask your developer.'
+            when v_failed then 'The app will not send this payout by itself, because refunds on this payment, or a refund that failed, may leave less than the payout. The app cannot tell the exact amount left. Ask your developer.'
             when v_short then 'Part of this payment was already refunded, so the worker cannot be paid in the app.'
             when v_cancelled then 'The app cannot pay the worker of a cancelled job. If the worker must be paid, ask your developer.'
             when v_gone then 'The worker''s account was deleted, so the worker cannot be paid in the app.'
@@ -625,7 +639,7 @@ end;
 $function$;
 revoke all on function public.admin_issue_options(uuid, uuid) from public, anon, authenticated, service_role;
 comment on function public.admin_issue_options(uuid, uuid) is
-  'O1: the decision open on a job for one admin. own: the admin is the job''s customer or hired worker (nothing offered). sides: the sides resolve_job_dispute accepts now, customer first, from its own branches read without a lock (a transfer whose result is not recorded, no issue and no park and no cancelled undirected payment, an unfinished job: none; a card dispute: no worker, also on a no-show claim; a refund it may not change: not that side; a cancelled job outside the no-show and fee-park branches: the customer only; a payee whose account is deleted: no worker, in every branch). S5 (P2-09): no payment row or a payment refunded in full, with an open report: only ''close''; a worker side only when the payout queue would send it (held or partly refunded, the payout within the charge less the refunds that landed). note: null, or one plain sentence why a side is not offered. Owner only. S6 (20261128050000): a completed job under customer_suspended_hold is something to resolve, through the completed branch.';
+  'O1: the decision open on a job for one admin. own: the admin is the job''s customer or hired worker (nothing offered). sides: the sides resolve_job_dispute accepts now, customer first, from its own branches read without a lock (a transfer whose result is not recorded, no issue and no park and no cancelled undirected payment, an unfinished job: none; a card dispute: no worker, also on a no-show claim; a refund it may not change: not that side; a cancelled job outside the no-show and fee-park branches: the customer only; a payee whose account is deleted: no worker, in every branch). S5 (P2-09): no payment row or a payment refunded in full, with an open report: only ''close''; a worker side only when the payout queue would send it (held or partly refunded, the payout within the charge less the refunds that landed). note: null, or one plain sentence why a side is not offered. Owner only. S6 (20261128050000): a completed job under customer_suspended_hold is something to resolve, through the completed branch. S6b: no worker side when a refund failure is recorded for the payment (it reserves the whole charge, so transfers_due never sends it); the note is transfer_more_than_left''s sentence.';
 
 -- ---------------------------------------------------------------------------
 -- A6. A deciding code.

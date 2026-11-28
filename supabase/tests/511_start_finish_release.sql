@@ -20,7 +20,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(46);
+select plan(50);
 
 select tests.create_user('s6.ada@brazos.test', 'Ada Admin')  as ada \gset
 select tests.create_user('s6.cal@brazos.test', 'Cal Client') as cal \gset
@@ -83,6 +83,18 @@ select is((select release_reason || ':' || transfer_cents::text from public.paym
   'dispute_resolved:7200', 'A8: the worker''s payout is asked for (the agreed price less the worker fee)');
 select is((select (refund_cents = charge_amount_cents)::text || ':' || refund_reason from public.payments where job_id = :'jb'),
   'true:dispute_refund', 'A9: the whole charge is refunded to the customer');
+
+-- A refund of the charge failed before: the payout queue never sends the worker's payout, so no Pay Worker.
+select tests.s6_done('A failed refund', :'cal', :'wes', 10) as jf \gset
+insert into public.payment_refund_failures (refund_ref, payment_id, amount_cents, failure_reason)           -- SURGERY
+values ('re_s6_af', (select id from public.payments where job_id = :'jf'), 8600, 'expired_or_canceled_card');
+select tests.authenticate_as(:'ada');
+select is((select decisions from public.admin_attention() where job_id = :'jf' and code = 'customer_suspended_held'),
+  array['customer'], 'A9b: a recorded refund failure: the admin may refund the customer, not pay the worker');
+select is((select decision_note from public.admin_attention() where job_id = :'jf' and code = 'customer_suspended_held'),
+  'The app will not send this payout by itself, because refunds on this payment, or a refund that failed, may leave less than the payout. The app cannot tell the exact amount left. Ask your developer.',
+  'A9c: … and the note says why');
+select tests.clear_auth();
 
 -- A notice skipped because the customer is suspended tells nobody.
 insert into public.jobs (client_id, title, assigned_worker_id, status, completed_at)                    -- SURGERY
@@ -258,6 +270,19 @@ select tests.authenticate_anon();
 select throws_ok(format($$ select public.job_payment_facts(%L) $$, :'jc8'), '42501', 'permission denied for function job_payment_facts',
   'C22: not without signing in');
 select tests.clear_auth();
+
+-- A worker's no-show claim under an open card dispute: no decision pays the worker (as the other worker branches).
+insert into public.jobs (client_id, title, assigned_worker_id, status, cancel_reason, cancelled_at)          -- SURGERY
+values (:'cid', 'S6 C no-show card', :'wes', 'cancelled', 'customer_no_show', now()) returning id as jn2 \gset
+insert into public.payments (job_id, payer_id, payee_id, amount_cents, platform_fee_cents, customer_fee_cents,
+                             provider, provider_ref, status, held_at, chargeback_at)                          -- SURGERY
+values (:'jn2', :'cid', :'wes', 8000, 800, 600, 'stripe', 'pi_s6_c_ns_card', 'held', now(), now());
+insert into public.job_disputes (job_id, payment_id, opened_by, reason)                                        -- SURGERY
+values (:'jn2', (select id from public.payments where job_id = :'jn2'), :'wes', 'no_show');
+select throws_ok(format($$ select public.resolve_job_dispute(%L, 'worker') $$, :'jn2'),
+  'P0001', 'This payment is under review by the card issuer and cannot be released',
+  'C23: a no-show claim is not decided for the worker while a card dispute is open');
+select is((select status::text from public.job_disputes where job_id = :'jn2'), 'open', 'C24: … and the claim stays open');
 
 -- ---------------------------------------------------------------------------
 -- §B. The fact is real: a completion photo is never an empty entry.
