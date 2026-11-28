@@ -22,6 +22,11 @@
 --     means "the customer step is done" (account_cleanup_attention reads it); while the files step is
 --     open a try counts and keeps its reason, as a failed customer try does. delete_my_account and
 --     account_cleanup_guard are unchanged.
+-- R4a. register_push_token (restated): the last write won, so a registration of the person who signed
+--     out that landed after the next person's bound the shared phone back to her (her message previews
+--     on his phone). Now a call whose token names a session (auth.jwt() ->> 'session_id', in every
+--     token the sign-in service issues) that no longer exists in auth.sessions is refused with the
+--     function's own "Not signed in". A call whose claims name no session is unchanged.
 
 begin;
 
@@ -172,5 +177,40 @@ revoke all on function public.record_account_files(uuid) from public, anon, auth
 grant execute on function public.record_account_files(uuid) to service_role;
 comment on function public.record_account_files(uuid) is
   'S8 R2 (private_data), service_role only (process-settlements, _shared/accountCleanup.ts): the files step of one account_cleanups row is done: the settlements timer emptied the deleted account''s avatars/<id>/ folder through the Storage API and listed it empty. record_account_cleanup, called after it in the same pass, clears the row''s last error.';
+
+-- 3. R4a: a push registration counts only from a session that is still signed in.
+create or replace function public.register_push_token(p_token text, p_platform text default 'unknown'::text)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_user uuid := auth.uid();
+  v_session uuid;
+begin
+  perform public.require_active_caller();
+  v_session := nullif(auth.jwt() ->> 'session_id', '')::uuid;
+  if v_user is null
+     or (v_session is not null and not exists (select 1 from auth.sessions s where s.id = v_session)) then
+    raise exception 'Not signed in';
+  end if;
+  if p_token is null or btrim(p_token) = '' then
+    raise exception 'Empty push token';
+  end if;
+
+  insert into public.push_tokens (user_id, token, platform, active, last_seen_at)
+  values (v_user, btrim(p_token), coalesce(p_platform, 'unknown'), true, now())
+  on conflict (token) do update
+    set user_id      = excluded.user_id,
+        platform     = excluded.platform,
+        active       = true,
+        last_seen_at = now();
+end;
+$function$;
+revoke all on function public.register_push_token(text,text) from public, anon, authenticated, service_role;
+grant execute on function public.register_push_token(text,text) to authenticated;
+comment on function public.register_push_token(text,text) is
+  'Binds this phone''s push token to the caller (a phone that changes hands moves to the newest account). S8 R4a (private_data): refused with "Not signed in" when the caller''s token names a session that has ended, so a late registration from a signed-out session cannot take the phone back.';
 
 commit;

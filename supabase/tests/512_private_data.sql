@@ -9,7 +9,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(17);
+select plan(21);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated, service_role;
@@ -118,6 +118,41 @@ select is(
   'service_role',
   '2h: only the service role may record the files step'
 );
+
+-- ---------------------------------------------------------------------------
+-- 3. R4a: a phone's push registration counts only while the session that sent it is still signed in,
+--    so a late registration of the person who signed out cannot take back a phone the next person
+--    has registered. A token whose claims name no session (this file's own identities) is unchanged.
+-- ---------------------------------------------------------------------------
+create temp table sx (k text primary key, v uuid);
+grant select on sx to authenticated;
+insert into sx values ('bea_old', gen_random_uuid()), ('stu_now', gen_random_uuid());
+insert into auth.sessions (id, user_id, created_at, updated_at)
+select v, case k when 'bea_old' then :'bea'::uuid else :'stu'::uuid end, now(), now() from sx;
+create function pg_temp.as_session(p_user uuid, p_session text) returns void language plpgsql as $f$
+begin
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', p_user, 'role', 'authenticated', 'session_id', (select v from sx where k = p_session))::text, true);
+  perform set_config('role', 'authenticated', true);
+end
+$f$;
+select pg_temp.as_session(:'bea', 'bea_old');
+select lives_ok($$ select public.register_push_token('ExponentPushToken[pd-shared]', 'ios') $$,
+  '3a: Bea, signed in, registers the shared phone (guard)');
+select tests.clear_auth();
+-- Bea signs out: her session row goes. Stu signs in on the same phone and registers it.
+delete from auth.sessions where id = (select v from sx where k = 'bea_old');
+select pg_temp.as_session(:'stu', 'stu_now');
+select lives_ok($$ select public.register_push_token('ExponentPushToken[pd-shared]', 'ios') $$,
+  '3b: Stu, signed in now, registers the same phone (guard)');
+-- Bea's registration that was still on its way lands last.
+select pg_temp.as_session(:'bea', 'bea_old');
+select throws_ok($$ select public.register_push_token('ExponentPushToken[pd-shared]', 'ios') $$,
+  'P0001', 'Not signed in',
+  '3c: a late registration from a session that has signed out is refused');
+select tests.clear_auth();
+select is((select user_id from public.push_tokens where token = 'ExponentPushToken[pd-shared]'), :'stu'::uuid,
+  '3d: the phone stays Stu''s, so Bea''s message previews never reach it');
 
 select * from finish();
 rollback;
