@@ -7,6 +7,7 @@
 --   §C root C: the cancel keeps the fee the confirm showed; no approval while payments are paused; the
 --      facts beside the payment row (an issue can still be reported, a card dispute, the net payout),
 --      each as the server holds it.
+--   §B root B: a completion photo is never an empty entry.
 --
 -- THE CAST: Ada (active admin), Cal and Cid (customers; Cal is suspended), Wes (worker), and the
 -- runner (RLS bypassed): fixtures and the ground truth. Everything rolls back.
@@ -19,7 +20,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(32);
+select plan(35);
 
 select tests.create_user('s6.ada@brazos.test', 'Ada Admin')  as ada \gset
 select tests.create_user('s6.cal@brazos.test', 'Cal Client') as cal \gset
@@ -199,6 +200,19 @@ select throws_ok(format($$ select public.job_payment_facts(%L) $$, :'jc8'), 'P00
 select tests.authenticate_anon();
 select throws_ok(format($$ select public.job_payment_facts(%L) $$, :'jc8'), '42501', 'permission denied for function job_payment_facts',
   'C22: not without signing in');
+select tests.clear_auth();
+
+-- ---------------------------------------------------------------------------
+-- §B. The fact is real: a completion photo is never an empty entry.
+-- ---------------------------------------------------------------------------
+select tests.s6_hired('B empty', :'cid', :'wes', 'in_progress') as jb1 \gset
+select tests.authenticate_as(:'wes');
+select throws_ok(format($$ select public.transition_job_status(%L, 'completed', '[""]'::jsonb) $$, :'jb1'),
+  'P0001', 'A completion photo cannot be empty', 'B1: an empty photo entry does not complete the job');
+select throws_ok(format($$ select public.transition_job_status(%L, 'completed', '["https://example.com/s6-b.jpg", "   "]'::jsonb) $$, :'jb1'),
+  'P0001', 'A completion photo cannot be empty', 'B2: nor does a blank one beside a real one');
+select is((public.transition_job_status(:'jb1', 'completed', '["https://example.com/s6-b.jpg"]'::jsonb)).status::text, 'completed',
+  'B3: control: a photo reference completes it');
 select tests.clear_auth();
 
 select * from finish();

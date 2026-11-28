@@ -1051,4 +1051,141 @@ grant execute on function public.job_payment_facts(uuid) to authenticated;
 comment on function public.job_payment_facts(uuid) is
   'S6 (root C, N1-N3): for the job''s customer or hired worker (require_active_caller first; ''Job not found'' for anyone else), the facts beside its active job payment that payment_for_party leaves out, or null when it has none: payment_id; net_transferred_cents (the transfers less what was reversed, from payment_transfers; null before any transfer); issue_reportable (the caller is the customer and issue_report_refusal is null: a report would be accepted now); card_dispute (''open'' while a card dispute is not closed, else ''lost'' when one was lost, else null). Read-only; no payments column is added.';
 
+
+-- ===========================================================================
+-- ROOT B. THE FACT IS REAL.
+--   B1. transition_job_status(job, status, photos, videos), restated from
+--       20261116400500_active_account_rule.sql: a completion photo that is empty or only spaces is
+--       refused, 'A completion photo cannot be empty' (P6b-01). The rest verbatim; its comment is new.
+-- ===========================================================================
+CREATE OR REPLACE FUNCTION public.transition_job_status(p_job_id uuid, p_status text, p_completion_photos jsonb DEFAULT NULL::jsonb, p_completion_videos jsonb DEFAULT NULL::jsonb)
+ RETURNS public.jobs
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_user uuid := auth.uid();
+  v_job public.jobs;
+  v_photos jsonb := coalesce(p_completion_photos, '[]'::jsonb);
+  v_videos jsonb := coalesce(p_completion_videos, '[]'::jsonb);
+begin
+  perform public.require_active_caller();
+  select * into v_job
+  from public.jobs
+  where id = p_job_id
+  for update;
+
+  -- phase73: NULL-safe comparison. On an unassigned job the column is NULL, and
+  -- the previous inequality test yielded NULL rather than TRUE, so the guard
+  -- never fired and the caller received the row.
+  if not found or v_user is null or v_job.assigned_worker_id is distinct from v_user then
+    raise exception 'Job not found or not assigned to caller';
+  end if;
+  if not public.is_profile_active(v_user) then
+    raise exception 'Active authentication required';
+  end if;
+
+  -- phase58: a retry of a transition that already landed returns the row
+  -- (the sibling-RPC idempotency pattern). The retry's media is ignored -
+  -- the first call's payload already landed.
+  if v_job.status::text = p_status then
+    return v_job;
+  end if;
+
+  if not (
+    (v_job.status = 'assigned' and p_status = 'in_progress')
+    or (v_job.status = 'in_progress' and p_status = 'completed')
+  ) then
+    raise exception 'Invalid job status transition';
+  end if;
+  -- R4 (D8) and A6: the held gate and the clear money, now in one place (trip_day: the trip steps
+  -- read the same rule).
+  if v_job.status = 'assigned' and p_status = 'in_progress' then
+    perform public.require_work_money(p_job_id);
+  end if;
+  -- >>> trip_day: after the held gate, the start waits for the job's own day (undated: no wait).
+  if v_job.status = 'assigned' and p_status = 'in_progress'
+     and not public.job_day_reached(v_job.scheduled_date, now()) then
+    raise exception 'This job is booked for %; the trip and the start open on that day.',
+      to_char(v_job.scheduled_date, 'FMDay, FMMonth FMDD');
+  end if;
+  -- <<< trip_day
+  if jsonb_typeof(v_photos) <> 'array' or jsonb_array_length(v_photos) > 5 then
+    raise exception 'Completion photos must be an array with at most 5 entries';
+  end if;
+  if exists (
+    select 1
+    from jsonb_array_elements(v_photos) as photo(value)
+    where jsonb_typeof(photo.value) <> 'string'
+      or length(photo.value #>> '{}') > 2048
+  ) then
+    raise exception 'Each completion photo must be a valid URL or storage reference';
+  end if;
+  -- R6c (D-14): the completion-photo guard. A null or empty p_completion_photos
+  -- cannot mark a job complete. The shape checks above have already made
+  -- v_photos an array, so its length is the whole test.
+  if p_status = 'completed' and jsonb_array_length(v_photos) = 0 then
+    raise exception 'At least one photo of the finished work is required to mark this job complete';
+  end if;
+  -- S6 (root B, P6b-01): a photo entry that is empty or only spaces names no photo.
+  if p_status = 'completed' and exists (
+    select 1 from jsonb_array_elements_text(v_photos) as photo(value) where btrim(photo.value) = ''
+  ) then
+    raise exception 'A completion photo cannot be empty';
+  end if;
+  if jsonb_typeof(v_videos) <> 'array' or jsonb_array_length(v_videos) > 1 then
+    raise exception 'Completion videos must be an array with at most 1 entry';
+  end if;
+  if exists (
+    select 1
+    from jsonb_array_elements(v_videos) as video(value)
+    where jsonb_typeof(video.value) <> 'string'
+      or length(video.value #>> '{}') > 2048
+  ) then
+    raise exception 'Each completion video must be a valid URL or storage reference';
+  end if;
+
+  update public.jobs
+  set
+    status = p_status::public.job_status,
+    completion_photos = case
+      when p_status = 'completed' and p_completion_photos is not null then v_photos
+      else completion_photos
+    end,
+    completion_photo_url = case
+      when p_status = 'completed' and jsonb_array_length(v_photos) > 0
+        then v_photos->>0
+      else completion_photo_url
+    end,
+    completion_videos = case
+      when p_status = 'completed' and p_completion_videos is not null then v_videos
+      else completion_videos
+    end,
+    completed_at = case
+      when p_status = 'completed' then coalesce(completed_at, now())
+      else completed_at
+    end
+  where id = p_job_id
+  returning * into v_job;
+
+  -- R6c (D-14): the record of the guard — one row per completed job, written
+  -- here and nowhere else. The retry branch above returns before this point,
+  -- so the unique job_id can never collide on a repeated call.
+  if p_status = 'completed' then
+    insert into public.job_completions (job_id, completed_by, photos)
+    select p_job_id, v_user, array_agg(photo.value #>> '{}' order by photo.ord)
+      from jsonb_array_elements(v_photos) with ordinality as photo(value, ord);
+  end if;
+
+  return v_job;
+end;
+$function$;
+
+revoke all on function public.transition_job_status(uuid,text,jsonb,jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.transition_job_status(uuid,text,jsonb,jsonb) to authenticated;
+
+comment on function public.transition_job_status(uuid,text,jsonb,jsonb) is
+  'THE status mover for the hired worker: assigned -> in_progress (a held, clear payment, on the job''s day) and in_progress -> completed (at least one completion photo, at most 5, and at most 1 video; a repeat returns the row). S6 (20261128050000): a completion photo that is empty or only spaces is refused: ''A completion photo cannot be empty''.';
+
 commit;

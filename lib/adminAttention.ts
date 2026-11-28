@@ -188,7 +188,7 @@ export function attentionCard(line: AttentionLine): AttentionCardView {
 
   const times: { label: string; value: string }[] = [
     { label: 'Arrived', value: dayTime(line.arrived_at) ?? 'Not recorded' },
-    { label: 'Started', value: dayTime(line.work_started_at) ?? 'Not recorded' },
+    { label: 'Worker marked started', value: dayTime(line.work_started_at) ?? 'Not recorded' },
   ];
   const finished = dayTime(line.completed_at);
   if (finished) times.push({ label: 'Finished', value: finished });

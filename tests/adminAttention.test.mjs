@@ -242,13 +242,13 @@ test('a line with both sides: both people, the report in the customer\'s words, 
   assert.deepEqual(card.report, { label: 'Work is incomplete', details: 'The shelves are not attached.', at: at('2026-11-15T18:30:00Z') });
   assert.deepEqual(card.times, [
     { label: 'Arrived', value: at('2026-11-15T15:00:00Z') },
-    { label: 'Started', value: 'Not recorded' },
+    { label: 'Worker marked started', value: 'Not recorded' },
     { label: 'Finished', value: at('2026-11-15T17:45:00Z') },
   ]);
   const cancelled = attention.attentionCard(line({ ...DECIDING, decisions: ['customer'], arrived_at: null, completed_at: null, cancelled_at: '2026-11-15T16:00:00Z' }));
   assert.deepEqual(cancelled.times, [
     { label: 'Arrived', value: 'Not recorded' },
-    { label: 'Started', value: 'Not recorded' },
+    { label: 'Worker marked started', value: 'Not recorded' },
     { label: 'Cancelled', value: at('2026-11-15T16:00:00Z') },
   ]);
   // No report on the line: no report block.
@@ -766,7 +766,7 @@ test('a card with both sides: the people with their phone and mail rows, the rep
     'Customer: Casey', '<+1 (555) 010-0001>', '<casey@example.test>',
     'Worker: Deleted user', '<wren@example.test>',
     'Report: Work is incomplete', '“', 'The shelves are not attached.', '”', `Reported ${at('2026-11-15T18:30:00Z')}`,
-    `Arrived: ${at('2026-11-15T15:00:00Z')}`, 'Started: Not recorded', `Finished: ${at('2026-11-15T17:45:00Z')}`,
+    `Arrived: ${at('2026-11-15T15:00:00Z')}`, 'Worker marked started: Not recorded', `Finished: ${at('2026-11-15T17:45:00Z')}`,
     '[Refund Customer]', '[Pay Worker]',
   ]);
   const rows = elements(both.tree).filter((e) => typeof e.type === 'function' && e.type.name === 'ContactRow');
