@@ -14,7 +14,10 @@
 --       hold holds, so neither the sweep nor release_due_at counts down for it. The rest verbatim.
 --   A3. payment_attention_more(), restated from 20261116300400_ready_wait.sql: a new arm,
 --       customer_suspended_held (no open issue report: that one has its own line), since the
---       completion; payout_not_automatic leaves those rows out (they have the new line). The rest verbatim.
+--       completion; payout_not_automatic leaves those rows out (they have the new line). The rest verbatim,
+--       except S4b (Gemini review of S4, claim 3): refund_after_dispute_lost's arm counts an inquiry
+--       still open as a dispute with no known result (refund_after_dispute_pending), as
+--       20261128030000's payment_attention does.
 --   A4. payment_attention_codes(), restated from 20261116420000_admin_attention.sql: one code added,
 --       finish app.
 --   A5. resolve_job_dispute(job, side, note), restated from 20261115000000_transfer_in_flight.sql, and
@@ -237,9 +240,11 @@ as $fn$
          p.last_error, p.id::text
     from public.payments p
     cross join lateral (
+      -- S4b (Gemini review of S4, claim 3): an inquiry still open has no known result either.
       select coalesce(sum(coalesce(d.amount_cents, p.charge_amount_cents)) filter (where d.status = 'lost'), 0)::integer as lost,
              coalesce(sum(coalesce(d.amount_cents, p.charge_amount_cents))
-                        filter (where d.status not like 'warning\_%' and d.status not in ('won', 'lost')), 0)::integer as undecided
+                        filter (where d.status not in ('won', 'lost')
+                                  and (d.closed_at is null or d.status not like 'warning\_%')), 0)::integer as undecided
         from public.payment_disputes d where d.payment_id = p.id) v
    where p.provider = 'stripe' and p.status = 'refunded'
      and coalesce(p.refund_cents, 0) > 0
@@ -259,7 +264,7 @@ $fn$;
 revoke all on function public.payment_attention_more() from public, anon, authenticated;
 grant execute on function public.payment_attention_more() to service_role;
 comment on function public.payment_attention_more() is
-  'M2: the payment_attention arms added after attention_plain, in its arm columns (payment_id, job_id, what, code, old, since, overdue, cents, more, ref). M2-1: a task with an expected row that never reported, late after expected_from + stale_after. M2-2: cancel_unconfirmed for a row of intents_to_cancel whose cancel is unproven 1 day after its first unproven answer (payment_intent_checks). A5 point 12 (money_not_moving), A9 PART 2 b: a held job payment that the automatic approval must pay (auto_approval_deadline is not null) on a job completed more than 169 hours ago, since completed_at + 169 hours. A9 PART 2 b (2): payout_not_automatic, a held stripe job payment completed more than 169 hours ago with nothing asked, no card dispute, no reversal park and no open issue report that the approval refuses (auto_approval_deadline is null: today only a recorded refund failure), since completed_at. A5-04 (iv): transfer_not_started and refund_not_started, a row ready for more than 1 hour without a break and no try begun on its attempt (settlement_ready_since), while it is still so. A12-01, A13-01: refund_after_dispute_lost, a stripe payment marked refunded after a lost card dispute while what Stripe recorded as refunded plus the lost disputes'' amount is less than the refund asked, with no recorded refund failure; refund_after_dispute_pending instead while another dispute counted in chargeback_cents is not lost (open, or no known result); since the first lost dispute''s close. A12-03 part 1: transfer_no_answer_yet and refund_no_answer_yet, the same ready rows once a try began on their attempt while that side has no saved error (the complement of the ready rows the transfer and refund arms list), since the row''s first note. service_role only; read by payment_attention. S6 (20261128050000): customer_suspended_held, a completed job whose customer is suspended with its payment held and directed nowhere (customer_suspended_hold) and no open issue report, since completed_at; payout_not_automatic leaves those rows out.';
+  'M2: the payment_attention arms added after attention_plain, in its arm columns (payment_id, job_id, what, code, old, since, overdue, cents, more, ref). M2-1: a task with an expected row that never reported, late after expected_from + stale_after. M2-2: cancel_unconfirmed for a row of intents_to_cancel whose cancel is unproven 1 day after its first unproven answer (payment_intent_checks). A5 point 12 (money_not_moving), A9 PART 2 b: a held job payment that the automatic approval must pay (auto_approval_deadline is not null) on a job completed more than 169 hours ago, since completed_at + 169 hours. A9 PART 2 b (2): payout_not_automatic, a held stripe job payment completed more than 169 hours ago with nothing asked, no card dispute, no reversal park and no open issue report that the approval refuses (auto_approval_deadline is null: today only a recorded refund failure), since completed_at. A5-04 (iv): transfer_not_started and refund_not_started, a row ready for more than 1 hour without a break and no try begun on its attempt (settlement_ready_since), while it is still so. A12-01, A13-01: refund_after_dispute_lost, a stripe payment marked refunded after a lost card dispute while what Stripe recorded as refunded plus the lost disputes'' amount is less than the refund asked, with no recorded refund failure; refund_after_dispute_pending instead while another dispute counted in chargeback_cents is not lost (open, or no known result); since the first lost dispute''s close. A12-03 part 1: transfer_no_answer_yet and refund_no_answer_yet, the same ready rows once a try began on their attempt while that side has no saved error (the complement of the ready rows the transfer and refund arms list), since the row''s first note. service_role only; read by payment_attention. S6 (20261128050000): customer_suspended_held, a completed job whose customer is suspended with its payment held and directed nowhere (customer_suspended_hold) and no open issue report, since completed_at; payout_not_automatic leaves those rows out. S4b (Gemini review of S4): an inquiry still open counts as a dispute with no known result (refund_after_dispute_pending).';
 
 -- ---------------------------------------------------------------------------
 -- A4. The code's sentence.

@@ -18,7 +18,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(33);
+select plan(34);
 
 select tests.create_user('s4.customer@brazos.test', 'Sia Customer') as c1 \gset
 select tests.create_user('s4.worker@brazos.test',   'Sol Worker')   as w1 \gset
@@ -374,6 +374,19 @@ select tests.s4_dispute('evt_s4_g3b', 'charge.dispute.closed', :'pg3', 'dp_s4_g3
 select tests.s4_dispute('evt_s4_g3c', 'charge.dispute.created', :'pg3', 'dp_s4_g3b', 'warning_needs_response', 1500);
 select is(tests.s4_lines(:'pg3'), 'refund_after_dispute_pending/' || (:cg3 - 1000)::text,
   'G3: an open inquiry has no known result: do not refund by hand yet (was: refund the rest by hand)');
+-- The same on a row the code before 20261128030000 marked refunded (payment_attention_more's arm).
+select tests.s4_hire('S4-G3b old row, then an inquiry', :'c1', :'w1') as jg3b \gset
+select tests.test_fund_job(:'jg3b') as pg3b \gset
+select charge_amount_cents as cg3b from public.payments where id = :'pg3b' \gset
+select tests.authenticate_as(:'w1');
+select public.cancel_job(:'jg3b', 'worker_cancelled');
+select tests.clear_auth();
+select tests.s4_dispute('evt_s4_g3ba', 'charge.dispute.created', :'pg3b', 'dp_s4_g3ba', 'needs_response', 1000);
+select tests.s4_dispute('evt_s4_g3bb', 'charge.dispute.closed', :'pg3b', 'dp_s4_g3ba', 'lost', 1000);
+update public.payments set status = 'refunded' where id = :'pg3b';   -- SURGERY: as the code before S4 wrote it
+select tests.s4_dispute('evt_s4_g3bc', 'charge.dispute.created', :'pg3b', 'dp_s4_g3bb', 'warning_needs_response', 1500);
+select is(tests.s4_lines(:'pg3b'), 'refund_after_dispute_pending/' || (:cg3b - 1000)::text,
+  'G3b: the same on a row marked refunded before S4 (was: refund the rest by hand)');
 
 -- G4: a dispute lost for 1,000 of a held charge, then 1,000 refunded by hand: the rest is 2,000 less.
 select tests.s4_hire('S4-G4 lost, then a hand refund', :'c1', :'w1') as jg4 \gset
