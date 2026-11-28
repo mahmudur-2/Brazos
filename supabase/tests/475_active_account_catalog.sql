@@ -405,7 +405,7 @@ insert into access_pins values
   ('public.account_deletion_blockers()',                                    'd484162741a4ec3c6c6611c7ba938756'),
   ('public.delete_my_account()',                                            '6b2f3f2edf774b58a360230e77721262'),
   -- S8 R2 (private_data) restates these two (the files step), pinned here from that file on.
-  ('public.claim_account_cleanups(integer)',                                '76f58df726d807acd166347dd192beb6'),
+  ('public.claim_account_cleanups(integer)',                                '1da755ebe045190aab4dcd1a4e9ef0ee'),
   ('public.record_account_cleanup(uuid,boolean,text)',                      'eda2a3015024502da357ba5e77b1170c'),
   ('public.set_payment_customer(uuid,text)',                                '016debb8b327dbd955633cb2695c635a'),
   -- S3 (account_state_lock): the payout account's save, under the account lock, never for a suspended

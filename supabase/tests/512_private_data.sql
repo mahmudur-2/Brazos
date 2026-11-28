@@ -9,7 +9,7 @@
 
 begin;
 set local search_path = public, extensions, pg_temp;
-select plan(49);
+select plan(50);
 
 create temp table fx (k text primary key, v uuid);
 grant select, insert on fx to anon, authenticated, service_role;
@@ -171,6 +171,15 @@ select is(
   row(null::text, 0::bigint),
   '2k: once the files step is recorded on a finished row, its old reason is cleared and the line goes'
 );
+-- A finished row whose files step stays open must not starve a fresh deletion (written by the runner):
+-- Fio's row, due for 3 days, and Una's unfinished row, due now; the timer claims one row per run.
+select tests.create_user('pd.fio@brazos.test', 'Fio Folder')     as fio \gset
+select tests.create_user('pd.una@brazos.test', 'Una Unfinished') as una \gset
+insert into public.account_cleanups (user_id, customer_done, finished_at, created_at, step_opened_at, next_attempt_at)
+values (:'fio', true, now() - interval '3 days', now() - interval '3 days', now() - interval '3 days', now() - interval '3 days');
+insert into public.account_cleanups (user_id, next_attempt_at) values (:'una', now()) returning id as una_row \gset
+select is((select array_agg(c.id) from public.claim_account_cleanups(1) c), array[:'una_row'::uuid],
+  '2l: an unfinished row is claimed before a finished row whose files step is open, even an older one');
 
 -- ---------------------------------------------------------------------------
 -- 3. R4a: a phone's push registration counts only while the session that sent it is still signed in,

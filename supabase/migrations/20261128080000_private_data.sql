@@ -113,7 +113,8 @@ as $fn$
     from public.account_cleanups c
     where (c.finished_at is null or not c.files_done)
       and c.next_attempt_at <= now() + interval '1 minute'
-    order by c.next_attempt_at, c.id
+    -- S8 review: unfinished rows first, so a files step that stays open never starves a fresh deletion.
+    order by (c.finished_at is not null), c.next_attempt_at, c.id
     limit least(greatest(coalesce(p_limit, 0), 0), 10)
     for update skip locked
   ), leased as (
@@ -132,7 +133,7 @@ $fn$;
 revoke all on function public.claim_account_cleanups(integer) from public, anon, authenticated;
 grant execute on function public.claim_account_cleanups(integer) to service_role;
 comment on function public.claim_account_cleanups(integer) is
-  'production-36h S1 M3, service_role only (process-settlements): up to 10 account_cleanups rows that are due (next_attempt_at at most one minute from now, so a 5-minute timer never skips one) and not finished or whose files step is open (S8 R2), oldest first, for update skip locked, each leased for 10 minutes (next_attempt_at 10 minutes plus the early minute ahead, so no claim hands it out again before 10 minutes): the row id, the account, its Stripe customer id and whether each step is done.';
+  'production-36h S1 M3, service_role only (process-settlements): up to 10 account_cleanups rows that are due (next_attempt_at at most one minute from now, so a 5-minute timer never skips one) and not finished or whose files step is open (S8 R2), unfinished rows first, then oldest first, for update skip locked, each leased for 10 minutes (next_attempt_at 10 minutes plus the early minute ahead, so no claim hands it out again before 10 minutes): the row id, the account, its Stripe customer id and whether each step is done.';
 
 create or replace function public.record_account_cleanup(p_id uuid, p_customer boolean, p_error text)
 returns void
