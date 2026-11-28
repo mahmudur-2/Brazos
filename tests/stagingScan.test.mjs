@@ -214,6 +214,15 @@ test('the real table of staging run 44046342186 resolves its two pending files a
   assert.equal(applied.stdout.trim(), '100');
 });
 
+// S9 follow-up: a reader that stops early broke the pipe while the file list was still being written
+// (exit 141 under pipefail). Many files after the first missing one make the writer outlast the reader.
+test('a FATAL on a long list of local files exits 1, never a broken pipe', () => {
+  const many = Array.from({ length: 3000 }, (_, i) => String(20270101000000 + i));
+  const r = scanVersions(many, ['--pending-files', '-'], REAL);
+  assert.equal(r.status, 1, r.stderr.split('\n')[0]);
+  assert.match(r.stderr, /FATAL: supabase\/migrations\/20270101000000_f\.sql is not in the migration table exactly once/);
+});
+
 test('a local file the table does not list once as applied or pending is FATAL in both modes', () => {
   const extra = REAL_VERSIONS.concat('20261117000000');
   const missingRow = REAL.replace(/^ {3}`20261116300000`.*\n/m, '');

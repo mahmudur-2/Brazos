@@ -169,7 +169,7 @@ load_table() {
       gsub(/[[:space:]]/, "", r)
       if (l ~ /^[0-9]+$/ && length(l) == 14 && (r == l || r == "")) n[l]++
     }
-    $1 == "F" && n[$2] != 1 { print $3; exit }')"
+    $1 == "F" && n[$2] != 1 && !found { print $3; found = 1 }')"
   if [ -n "$missing" ]; then
     echo "FATAL: ${missing} is not in the migration table exactly once as applied or pending." >&2
     echo "This scan cannot vouch for what would be applied, and will not guess. Raw output follows:" >&2
