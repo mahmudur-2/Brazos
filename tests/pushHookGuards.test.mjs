@@ -194,10 +194,11 @@ test('B7 R9: no push token is registered while the account is suspended or the a
   world.auth = { user: { id: 'u1' }, suspended: false };
 });
 
-test('[static] B7 R9: the comment on a deleted account says what the code does (no handler of its own)', () => {
+test('[static] B7 R9: the comment on a deleted account says what the code does (A3: the first refusal signs the phone out)', () => {
   const auth = read('lib/AuthContext.tsx');
   assert.doesNotMatch(auth, /its own flow signs it out/);
-  assert.match(auth, /The app has no handler of its own for that hint/);
+  assert.doesNotMatch(auth, /The app has no handler of its own for that hint/);
+  assert.match(auth, /the first call the server refuses with that hint signs this phone out/);
 });
 
 test('[static] B7 R8: the guard is module-level, declared once, above the hook', () => {

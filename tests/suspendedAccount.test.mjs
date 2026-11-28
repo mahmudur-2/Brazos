@@ -184,7 +184,7 @@ test('B7 R6: a failed read is not a check: the ten-minute clock keeps the last a
   const rig = checksRig([NO, DOWN, NO, DOWN, NO]);
   await rig.checks.check();
   await rig.settle();
-  assert.deepEqual(rig.waiting(), [], 'an answer: no timer');
+  assert.deepEqual(rig.waiting(), [TEN], 'an answer: the next read in ten minutes (A3)');
   // A mark 1 s later meets a dead network: the last answer is kept, a retry waits.
   rig.advance(1000);
   await rig.checks.check();
@@ -200,13 +200,13 @@ test('B7 R6: a failed read is not a check: the ten-minute clock keeps the last a
   rig.checks.foreground();
   await rig.settle();
   assert.equal(rig.reads.length, 3, 'due: the failed read did not move the clock');
-  assert.deepEqual(rig.waiting(), [], 'answered: the waiting retry is gone');
+  assert.deepEqual(rig.waiting(), [TEN], 'answered: the waiting retry is gone, the ten-minute read waits');
   // A later failure retries until one read answers, then stops.
   await rig.checks.check();
   await rig.settle();
   assert.deepEqual(rig.waiting(), [5000]);
   await rig.fire();
-  assert.deepEqual(rig.waiting(), []);
+  assert.deepEqual(rig.waiting(), [TEN]);
   assert.equal(rig.reads.length, 5);
 });
 
@@ -229,7 +229,7 @@ test('B7 R7: while suspended a read every 60 s: a lifted suspension lets the per
   // The owner lifts the suspension: the next read lets the person in, and the reads stop.
   await rig.fire();
   assert.deepEqual(rig.published.at(-1), { userId: 'u1', suspended: false });
-  assert.deepEqual(rig.waiting(), []);
+  assert.deepEqual(rig.waiting(), [10 * 60 * 1000], 'let in: the ten-minute read waits (A3)');
   assert.deepEqual(rig.reads.map((t) => t - 1_000_000), [0, 60000, 120000, 125000, 185000]);
   // The way to the front still reads every time while suspended (recheckDue, as before).
   const front = checksRig([YES, YES]);
@@ -255,6 +255,23 @@ test('B7 R6: after stop() no read publishes and no timer is left', async () => {
   await rig.settle();
   assert.equal(rig.published.length, before);
   assert.equal(rig.reads.length, 1);
+});
+
+test('A3: an app kept in front asks again every ten minutes, so a suspension that lands meanwhile shows', async () => {
+  const TEN = 10 * 60 * 1000;
+  const rig = checksRig([NO, NO, YES]);
+  await rig.checks.check();
+  await rig.settle();
+  assert.deepEqual(rig.waiting(), [TEN]);
+  await rig.fire();
+  assert.deepEqual(rig.published.at(-1), { userId: 'u1', suspended: false });
+  assert.deepEqual(rig.waiting(), [TEN]);
+  await rig.fire();
+  assert.deepEqual(rig.published.at(-1), { userId: 'u1', suspended: true }, 'suspended while in front: the suspended screen');
+  assert.deepEqual(rig.waiting(), [60000]);
+  assert.deepEqual(rig.reads.map((t) => t - 1_000_000), [0, TEN, 2 * TEN]);
+  rig.checks.stop();
+  assert.deepEqual(rig.waiting(), []);
 });
 
 // ---------------------------------------------------------------- the marks
@@ -350,6 +367,51 @@ test('the watched fetch hands back the same answer at once; a mark asks once; no
   await s.watchSuspension(async () => answer(400, async () => ({ hint: 'account_suspended' })))('https://p.supabase.co/rest/v1/jobs');
   await tick();
   assert.equal(marks, 3, 'stopped');
+});
+
+test('A3: a deleted account is its own mark: rest 400 + hint account_inactive; functions 401 + its sentence', async () => {
+  const INACTIVE = 'This account is no longer active.';
+  const REST = 'https://p.supabase.co/rest/v1/rpc/get_my_active_mode';
+  const FN = 'https://p.supabase.co/functions/v1/payment-methods';
+  assert.equal(s.INACTIVE_SENTENCE, INACTIVE);
+  assert.equal(s.isInactiveMark(REST, 400, { code: 'P0001', message: INACTIVE, hint: 'account_inactive' }), true);
+  assert.equal(s.isInactiveMark(FN, 401, { error: INACTIVE }), true);
+  // Never an inactive mark:
+  assert.equal(s.isInactiveMark(REST, 400, { hint: 'account_suspended' }), false, 'a suspension');
+  assert.equal(s.isInactiveMark(FN, 401, { error: SENTENCE }), false, 'a suspension');
+  assert.equal(s.isInactiveMark(FN, 401, { error: 'Sign in to manage your cards.' }), false);
+  assert.equal(s.isInactiveMark(REST, 401, { error: INACTIVE }), false, 'the sentence on the wrong route');
+  assert.equal(s.isInactiveMark(FN, 400, { hint: 'account_inactive' }), false, 'the hint on the wrong route');
+  for (const body of [null, undefined, 'account_inactive', []]) assert.equal(s.isInactiveMark(REST, 400, body), false);
+
+  // The watched fetch: an inactive answer reaches the inactive listeners only, a suspension the others only.
+  let inactive = 0;
+  let marks = 0;
+  const stopInactive = s.onInactiveMark(() => (inactive += 1));
+  const stopMarks = s.onSuspensionMark(() => (marks += 1));
+  try {
+    const gone = answer(400, async () => ({ code: 'P0001', message: INACTIVE, hint: 'account_inactive' }));
+    assert.equal(await s.watchSuspension(async () => gone)(REST), gone);
+    await s.watchSuspension(async () => answer(401, async () => ({ error: INACTIVE })))(FN);
+    await tick();
+    assert.deepEqual([inactive, marks], [2, 0]);
+    await s.watchSuspension(async () => answer(400, async () => ({ hint: 'account_suspended' })))(REST);
+    await tick();
+    assert.deepEqual([inactive, marks], [2, 1]);
+  } finally {
+    stopInactive();
+    stopMarks();
+  }
+  await s.watchSuspension(async () => answer(400, async () => ({ hint: 'account_inactive' })))(REST);
+  await tick();
+  assert.equal(inactive, 2, 'stopped');
+});
+
+test('[static] A3: AuthContext signs this phone out on a deleted-account answer, while someone is signed in', () => {
+  const auth = flat(read('lib/AuthContext.tsx'));
+  assert.match(auth, /import \{ endSession, forgetDevice, signOutLocally, SIGN_OUT_UNFINISHED_MESSAGE \} from '\.\/signOut';/);
+  assert.match(auth, /const stopInactive = onInactiveMark\(\(\) => void signOutLocally\(\)\);/);
+  assert.match(auth, /return \(\) => \{ checks\.stop\(\); subscription\.remove\(\); stopMarks\(\); stopInactive\(\);/);
 });
 
 test('[static] the client\'s one fetch is watched, outside the timeout', () => {

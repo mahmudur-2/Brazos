@@ -41,8 +41,8 @@ test('B16 · a ban is re-checked when the app comes to the front, at most once p
   // tests/suspendedAccount.test.mjs; here: the way to the front asks them, with the ten minutes.
   assert.match(auth, /if \(state === 'active'\) checks\.foreground\(\);/);
   assert.match(auth, /read: \(\) => fetchCurrentUserBanned\(userId\),\s*publish: setSuspension,\s*everyMs: BAN_RECHECK_MS,/);
-  // The listeners and the timers go with the signed-in user.
-  assert.match(auth, /return \(\) => \{\s*checks\.stop\(\);\s*subscription\.remove\(\);\s*stopMarks\(\);\s*setSuspension\(null\);\s*\};\s*\}, \[session\?\.user\?\.id\]\);/);
+  // The listeners and the timers go with the signed-in user (A3: the deleted-account listener too).
+  assert.match(auth, /return \(\) => \{\s*checks\.stop\(\);\s*subscription\.remove\(\);\s*stopMarks\(\);\s*stopInactive\(\);\s*setSuspension\(null\);\s*\};\s*\}, \[session\?\.user\?\.id\]\);/);
 });
 
 test('B16 · a deleted account gets a notice in place of the composer', () => {
