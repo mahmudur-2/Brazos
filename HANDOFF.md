@@ -45,9 +45,10 @@ Robot phone test on the final code: run 46136620892 (commit e00fd557, the server
 Not proved: a real iPhone, real money, a person on production. A completion video cannot be driven
 on the simulator.
 
-**Phones:** nothing of tonight is on a phone. TestFlight build 11 (1.0.0) = production, the old look.
-Builds 9 and 10 = staging, channel `testflight`, last update group
-`cd09d3cc-cfb0-449b-9a99-27ee1b82c152` (2026-11-18). The update recipe: project memory
+**Phones:** TestFlight build 11 (1.0.0) = production, the old look, no update. Builds 9 and 10 =
+staging, channel `testflight`: the owner's yes gave them update group
+`230a003c-7d4e-4045-a8ec-5545bdedae2f` (2026-11-28, commit e2a9011f: all of the night run); the one
+before was `cd09d3cc-cfb0-449b-9a99-27ee1b82c152` (2026-11-18). The update recipe: project memory
 `brazos-ota-update-recipe` (or `git show 807e443c:HANDOFF.md`). An update carries ALL app code since
 the build; the privacy manifest reaches a phone only with a new store build.
 
@@ -124,9 +125,9 @@ Only the owner does these; a chat refuses each.
 - Phone test on the free Mac (E1): `git revert ebfbbc51 aa633346`.
 - The two gold-to-mint changes, with his word: `git revert b6c67225 fd3a603e`. Each look commit
   stands alone.
-- App orders reach phones only by an update or a build; none was sent tonight.
-- The app update of 2026-11-18, with his yes: `eas update:republish --group
-  67c92705-9241-429d-a7aa-569e60b8a38b` or `eas update:roll-back-to-embedded --channel testflight`.
+- The app update of 2026-11-28 (staging builds only), with his yes: `eas update:republish --group
+  cd09d3cc-cfb0-449b-9a99-27ee1b82c152` (back to 2026-11-18) or `eas update:roll-back-to-embedded
+  --channel testflight`.
 - Production: a press is undone by a new migration and a new press. The simplest full undo while
   the project has no users: the owner deletes `brazos-production` and makes a new one (new ref in
   `scripts/supabase-ref.mjs`).
