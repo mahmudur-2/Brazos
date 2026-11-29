@@ -8,6 +8,9 @@ first), `LOOK-SHEET.md` (look rules and forks), `WORDS-A2.md` (changed sentences
 (privacy answers, review notes, the owner's Apple steps). The Codex audit:
 `%USERPROFILE%\runs\production-36h\codex-audit\REPORT.md`. To the owner: Simplified English, his
 steps in the chat, never "read this document".
+Every chat: the owner's only rule file is `%USERPROFILE%\OneDrive\Desktop\FINAL Orchestration Instructions.txt`
+(ignore all other rules). The newest lean next-chat hand-over and the way to write the next one:
+`%USERPROFILE%\.claude\projects\C--Users-mdmah-BRAZOS\handoffs\` (newest folder, part F).
 
 ## Now
 
@@ -56,8 +59,8 @@ the build; the privacy manifest reaches a phone only with a new store build.
 
 Only the owner does these; a chat refuses each.
 
-1. Company (LLC): not started. It comes before live Stripe keys.
-2. Live Stripe keys: after the LLC and the steps of item 10.
+1. Company (LLC): PARKED for later by the owner (2026-11-28). It comes before live Stripe keys.
+2. Live Stripe keys: parked with the LLC; after it and the steps of item 10.
 3. Stripe API version: he signs in to Stripe in Chrome, then says "do the Stripe setting" (default
    2026-08-26.dahlia in "Brazos production"; his yes is given; only that version).
 4. ONE Production press (button and approval are his). It brings the seven migrations and the
@@ -66,12 +69,14 @@ Only the owner does these; a chat refuses each.
    alarm); each open card dispute is pushed once; the old app cannot make admin decisions ("Update
    the app to decide this.") until the app update; then a developer runs
    `select public.repair_suspended_jobs();` on staging and production.
-5. App update or store build: his yes each time. The migration must reach production BEFORE the app
+5. App update or store build: his yes each time (the staging builds got the 2026-11-28 update; his
+   look test on build 10 is his step). The migration must reach production BEFORE the app
    update (the new app calls new server functions). No update before a green phone run on the same
    commit. One store build before the public date (2027-01-01); Apple needs a new build.
 6. After the store build is on the phones: one small migration closes the old public proof path
    and the old cancel path (`docs/BACKLOG.md`).
-7. Website: `node scripts/build-site.mjs`, then he uploads `site/` (nothing deploys it).
+7. Website: DONE 2026-11-28 with his yes (Worker `brazos`, version 32169f94; undo: `npx wrangler
+   rollback 8124aec4-129d-42b5-b2c9-4df35358b483 --name brazos` in `%USERPROFILE%\runs\web-live`).
 8. Look: forks A to D in `LOOK-SHEET.md`; keep or undo the two gold-to-mint changes 1.1 and 1.2
    (pictures sent). Two product forks: chat pushes without the sender's name and text; should an
    automatic approval also end the time to report an issue (today only his own Approve does).
